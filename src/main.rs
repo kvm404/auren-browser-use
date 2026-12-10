@@ -26,7 +26,11 @@ enum Command {
     /// The native messaging host (the browser starts this; you don't need to).
     Host,
     /// MCP server on stdio, for agents.
-    Mcp,
+    Mcp {
+        /// Don't put opened or claimed tabs into tab groups
+        #[arg(long)]
+        no_group: bool,
+    },
     /// Set abu up: a browser (`abu setup brave`), an agent (`abu setup agent claude`), or uploads.
     #[command(args_conflicts_with_subcommands = true)]
     Setup {
@@ -63,7 +67,7 @@ fn main() {
     };
     let result = match (command, opts) {
         (Some(Command::Host), _) => host::run().map_err(|e| e.to_string()),
-        (Some(Command::Mcp), Some(o)) => mcp::run(&o),
+        (Some(Command::Mcp { no_group }), Some(o)) => mcp::run(&o, no_group),
         (Some(Command::Client(cmd)), Some(o)) => cli::run(cmd, &o).map_err(|e| e.with_data()),
         (Some(Command::Setup { what: Some(w), .. }), _) => cli::setup_what(w),
         (Some(Command::Setup { what: None, browser, force, no_open }), _) => cli::setup(browser.as_deref(), force, !no_open),

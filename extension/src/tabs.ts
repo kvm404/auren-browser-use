@@ -9,9 +9,10 @@ import { emit } from "./link";
 import { inTab } from "./queue";
 
 export type How = "opened" | "claimed";
-/** `group`: the title of the abu tab group the tab was put in. `asked`: urlKey() of the URL open() was given
- * for it, so a page that redirected (localhost:3000 → /login) is still found by the URL the agent asks for. */
-export interface Hold { session: string; how: How; opened_by?: string; group?: string; asked?: string }
+/** `group`: the title of the abu tab group the tab was put in, or false when `--no-group` opted out. `asked`:
+ * urlKey() of the URL open() was given for it, so a page that redirected (localhost:3000 → /login) is still
+ * found by the URL the agent asks for. */
+export interface Hold { session: string; how: How; opened_by?: string; group?: string | false; asked?: string }
 export interface Group { title: string; color: string }
 
 let holds = new Map<number, Hold>();
@@ -111,7 +112,7 @@ export async function open(session: string, p: OpenParams) {
   const { url } = p;
   if (typeof url !== "string" || !url) fail("bad_request", "tabs.open needs a url");
   if (!allows(url)) fail("blocked_site", "that site is blocked by the site lists, or isn't http(s)");
-  const title = groupTitle(session, p.group);
+  const title: string | false = p.group === false ? false : groupTitle(session, p.group);
   if (p.new_tab !== true) {
     const found = await reuse(session, url, p.group);
     if (found) {
@@ -200,7 +201,7 @@ async function reload(tab: number) {
   }
 }
 
-async function openTab(session: string, url: string, active: boolean, title: string, errors: ReturnType<typeof netErrors>) {
+async function openTab(session: string, url: string, active: boolean, title: string | false, errors: ReturnType<typeof netErrors>) {
   let tab: chrome.tabs.Tab;
   let focusMayMove = false;
   const normal = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined);
@@ -214,7 +215,7 @@ async function openTab(session: string, url: string, active: boolean, title: str
   }
   holds.set(tab.id!, { session, how: "opened", opened_by: session, group: title, asked: urlKey(url) ?? undefined });
   await save();
-  const group = await grouped(session, title, tab.id!);
+  const group = title === false ? null : await grouped(session, title, tab.id!);
   const done = await settled(tab.id!, 10_000);
   const t = await chrome.tabs.get(tab.id!).catch(() => tab);
   const net = errors.of(tab.id!);
@@ -235,14 +236,21 @@ export async function settled(tab: number, ms: number): Promise<boolean> {
 
 /**
  * Holds the user's tab and puts it in the session's group for `group` (or the default title), even out of a
- * group the user made. A tab the session already holds stays where it is, unless `group` names another title.
+ * group the user made. With `group: false`, the tab stays where it is (ungrouped or in the user's group).
+ * A tab the session already holds stays where it is, unless `group` names another title.
  */
 export async function claim(session: string, tab: number, group?: unknown) {
   const t = await getTab(tab);
   const h = holds.get(tab);
   if (h && h.session !== session) fail("held_by_other", "another session holds that tab");
-  const title = groupTitle(session, group);
   if (returned[tab]) { returned[tab] = returned[tab].filter((x) => x !== session); if (!returned[tab].length) delete returned[tab]; }
+  if (group === false) {
+    if (!h) holds.set(tab, { session, how: "claimed", group: false });
+    else h.group = false;
+    await save();
+    return { tab, url: t.url ?? "", title: t.title ?? "", group: await groupOf(tab), untrusted: true };
+  }
+  const title = groupTitle(session, group);
   const move = !h || (named(group) && h.group !== title);
   if (!h) holds.set(tab, { session, how: "claimed", group: title });
   else if (move) h.group = title;
@@ -402,10 +410,10 @@ async function adopt(tab: number, opener: number, url: string) {
   await load();
   const h = holds.get(opener);
   if (!h || holds.has(tab)) return;
-  const title = h.group ?? groupTitle(h.session);
+  const title = h.group === false ? false : (h.group ?? groupTitle(h.session));
   holds.set(tab, { session: h.session, how: "claimed", group: title });
   await save();
-  await grouped(h.session, title, tab); // the opener's group, in the new tab's window (none for a popup window)
+  if (title !== false) await grouped(h.session, title, tab); // the opener's group, in the new tab's window (none for a popup window)
   emit("tab.opened", { tab, opener, url, untrusted: true }, h.session);
 }
 

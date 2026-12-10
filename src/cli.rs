@@ -66,12 +66,16 @@ pub enum Cmd {
     Open { url: String, /// Open it in the foreground
         #[arg(long)] active: bool,
         /// Tab group title (default: the session's name)
-        #[arg(long)] group: Option<String>,
+        #[arg(long, conflicts_with = "no_group")] group: Option<String>,
+        /// Leave the tab ungrouped
+        #[arg(long)] no_group: bool,
         /// Always open a new tab
         #[arg(long)] new_tab: bool },
     /// Take the user's tab into this session.
     Claim { tab: u64, /// Tab group title (default: the session's name)
-        #[arg(long)] group: Option<String> },
+        #[arg(long, conflicts_with = "no_group")] group: Option<String>,
+        /// Leave the tab where it is (don't move it into a group)
+        #[arg(long)] no_group: bool },
     /// Drop a tab from this session.
     Release { tab: u64 },
     /// Close a tab this session opened.
@@ -214,8 +218,8 @@ fn request(cmd: &Cmd) -> Result<(&'static str, Value), CallError> {
         Cmd::Ls | Cmd::Events => unreachable!(),
         Cmd::Status => ("status", json!({})),
         Cmd::Tabs => ("tabs.list", json!({})),
-        Cmd::Open { url, active, group, new_tab } => ("tabs.open", json!({"url": url, "active": active, "group": group, "new_tab": new_tab})),
-        Cmd::Claim { tab, group } => ("tabs.claim", json!({"tab": tab, "group": group})),
+        Cmd::Open { url, active, group, no_group, new_tab } => ("tabs.open", json!({"url": url, "active": active, "group": if *no_group { json!(false) } else { json!(group) }, "new_tab": new_tab})),
+        Cmd::Claim { tab, group, no_group } => ("tabs.claim", json!({"tab": tab, "group": if *no_group { json!(false) } else { json!(group) }})),
         Cmd::Release { tab } => ("tabs.release", json!({"tab": tab})),
         Cmd::Close { tab } => ("tabs.close", json!({"tab": tab})),
         Cmd::Activate { tab } => ("tabs.activate", json!({"tab": tab})),

@@ -291,6 +291,39 @@ class Groups(unittest.TestCase):
                 p.wait(timeout=10)
             p.stdout.close()
 
+    def test_no_group_leaves_opened_and_claimed_tabs_ungrouped(self):
+        opened = self.open(self.b.url("blank.html?ng=1"), group=False, new_tab=True)
+        self.assertIsNone(opened["group"])
+        self.assertEqual(self.truth(opened["tab"])["group"], -1)
+
+        user_tab = self.user_tab(self.b.url("blank.html?ng=2"))
+        claimed = self.c.call("tabs.claim", tab=user_tab, group=False)
+        self.assertIsNone(claimed["group"])
+        self.assertEqual(self.truth(user_tab)["group"], -1)
+
+        p = subprocess.Popen([str(ABU), "mcp", "--no-group"], env=self.b.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        n = iter(range(1, 1000))
+
+        def ask(method, params):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next(n), "method": method, "params": params}) + "\n")
+            p.stdin.flush()
+            return json.loads(p.stdout.readline())
+
+        try:
+            init = ask("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "Auren"}})
+            self.assertNotIn("Pass `group`", init["result"]["instructions"])
+            r = ask("tools/call", {"name": "open", "arguments": {"url": self.b.url("blank.html?ng=3"), "new_tab": True}})["result"]
+            self.assertFalse(r.get("isError"), r)
+            tab = next(t for t, h in self.held().items() if h and h["session"].startswith("auren-"))
+            self.addCleanup(self.sw, f"chrome.tabs.remove({tab}).catch(() => 0)")
+            self.assertEqual(self.truth(tab)["group"], -1, "auren mcp --no-group leaves tab ungrouped")
+        finally:
+            if p.poll() is None:
+                p.stdin.close()
+                p.wait(timeout=10)
+            p.stdout.close()
+
 
 if __name__ == "__main__":
     unittest.main()

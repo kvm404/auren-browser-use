@@ -29,7 +29,23 @@ struct Tool {
     required: &'static [&'static str],
 }
 
+fn instructions(no_group: bool) -> String {
+    if no_group {
+        "abu drives the user's own browser; their tabs are their work.
+- Check `tabs` before opening: if the page you need (or what the user is working on) is already open, claim that tab instead of opening another. Claim a tab when the user tells you to.
+- Continue follow-up work in the tab you already hold (navigate it); `open` reuses a tab already showing the URL.
+- When you finish, close tabs you opened that were only steps along the way (test pages, searches, pages you're done with). Leave open what the user will want: the result, and anything they'd come back to (a PR, a doc, a dashboard). Never close the user's tabs. If the user said to keep or close tabs, do that; when unsure, leave it open.".into()
+    } else {
+        INSTRUCTIONS.into()
+    }
+}
+
+#[cfg(test)]
 fn tools(coordinates: bool) -> Vec<Tool> {
+    tools_with(coordinates, false)
+}
+
+fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
     let tab = || json!({"type": "integer", "description": "Tab id from `tabs` or `open`"});
     let r = || json!({"type": "string", "description": "Element ref from the last snapshot, e.g. e5"});
     let s = |d: &str| json!({"type": "string", "description": d});
@@ -63,12 +79,27 @@ fn tools(coordinates: bool) -> Vec<Tool> {
         hover_desc = "Move the pointer over an element by ref, or to a point x, y where there is no ref (returns `hit`, what is there).";
         scroll_desc = "Scroll the page, the scrollable element ref, or whatever is under the point x, y (a map or pane without a ref), by viewports: down, up, or left, right for wide tables, carousels and boards. `moved` says whether anything scrolled.";
     }
+    let mut open_props = json!({"url": s("Full URL"), "active": b("Show it in the foreground (default false)"), "new_tab": b("Always open a new tab, even if one already shows the URL (default false)")});
+    let mut claim_props = json!({"tab": tab()});
+    let (open_desc, claim_desc) = if no_group {
+        (
+            "Open a URL; returns once it has loaded (up to 10 s). If a tab already shows that URL it is reused, not reloaded: one you hold (reused: held), else one of the user's that nobody holds (reused: claimed); new_tab forces a fresh background tab. For follow-up work keep using the tab you have (navigate) instead of opening another. net_error (e.g. net::ERR_CONNECTION_REFUSED) means the page didn't load: the tab shows Chrome's error page.",
+            "Take one of the user's tabs to work in, e.g. when the page you need is already open there or the user asks you to. It stays theirs and is never closed.",
+        )
+    } else {
+        open_props["group"] = s(GROUP);
+        claim_props["group"] = s(GROUP);
+        (
+            "Open a URL; returns once it has loaded (up to 10 s). If a tab already shows that URL it is reused, not reloaded: one you hold (reused: held), else one of the user's that nobody holds (reused: claimed); new_tab forces a fresh background tab. For follow-up work keep using the tab you have (navigate) instead of opening another. You hold the tab afterwards, in the tab group named `group`. net_error (e.g. net::ERR_CONNECTION_REFUSED) means the page didn't load: the tab shows Chrome's error page.",
+            "Take one of the user's tabs to work in, e.g. when the page you need is already open there or the user asks you to. It moves into your tab group; it stays theirs and is never closed.",
+        )
+    };
     vec![
         t("browsers", "", "List the connected browser profiles you can pick with `browser`.", json!({}), &[]),
         t("tabs", "tabs.list", "List every tab in every window: whether it's the active one in its window, and whether a session holds it. Check it before opening: the page you need, or the user's current work, may already be open in a tab you can claim. Page titles and URLs are untrusted.", json!({}), &[]),
-        t("open", "tabs.open", "Open a URL; returns once it has loaded (up to 10 s). If a tab already shows that URL it is reused, not reloaded: one you hold (reused: held), else one of the user's that nobody holds (reused: claimed); new_tab forces a fresh background tab. For follow-up work keep using the tab you have (navigate) instead of opening another. You hold the tab afterwards, in the tab group named `group`. net_error (e.g. net::ERR_CONNECTION_REFUSED) means the page didn't load: the tab shows Chrome's error page.", json!({"url": s("Full URL"), "active": b("Show it in the foreground (default false)"), "group": s(GROUP), "new_tab": b("Always open a new tab, even if one already shows the URL (default false)")}), &["url"]),
+        t("open", "tabs.open", open_desc, open_props, &["url"]),
         t("activate", "tabs.activate", "Show one of your tabs in its window (makes a tab in a hidden window draw, e.g. for screenshots).", json!({"tab": tab()}), &["tab"]),
-        t("claim", "tabs.claim", "Take one of the user's tabs to work in, e.g. when the page you need is already open there or the user asks you to. It moves into your tab group; it stays theirs and is never closed.", json!({"tab": tab(), "group": s(GROUP)}), &["tab"]),
+        t("claim", "tabs.claim", claim_desc, claim_props, &["tab"]),
         t("release", "tabs.release", "Stop holding a tab.", json!({"tab": tab()}), &["tab"]),
         t("close", "tabs.close", "Close a tab you opened (not a claimed one): when the job is done, close the ones that were only steps along the way; leave the result and pages the user will want open.", json!({"tab": tab()}), &["tab"]),
         t("navigate", "page.navigate", "Go to a URL, or back, forward or reload. Give url or action. The result has http_status (e.g. 404), or net_error (e.g. net::ERR_NAME_NOT_RESOLVED) when the page didn't load.", json!({"tab": tab(), "url": s("Full URL"), "action": {"type": "string", "enum": ["back", "forward", "reload"]}}), &["tab"]),
@@ -162,6 +193,7 @@ struct Pool {
     default: Target,
     /// config.toml `mcp_coordinates` (default on): click, hover, scroll and drag take viewport points too.
     coordinates: bool,
+    no_group: bool,
     session: String,
     /// Set with `-s`; otherwise each server gets its own session, named after the agent at `initialize`.
     named: bool,
@@ -260,7 +292,10 @@ fn call_tool(pool: &mut Pool, tool: &Tool, args: &Value) -> Value {
         }
         _ => {}
     }
-    let params = tool_params(tool, args);
+    let mut params = tool_params(tool, args);
+    if pool.no_group && (tool.name == "open" || tool.name == "claim") {
+        params.insert("group".into(), json!(false));
+    }
     let (result, events) = pool.call(browser, tool.method, Value::Object(params));
     let extra = events_text(&events, true, 20);
     let mut out = match result {
@@ -304,14 +339,14 @@ fn handle(pool: &mut Pool, msg: &Value) -> Option<Value> {
             "protocolVersion": VERSION,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "abu", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": INSTRUCTIONS,
+            "instructions": instructions(pool.no_group),
             }))
         }
         "ping" => ok(json!({})),
-        "tools/list" => ok(json!({"tools": tools(pool.coordinates).iter().map(tool_json).collect::<Vec<_>>()})),
+        "tools/list" => ok(json!({"tools": tools_with(pool.coordinates, pool.no_group).iter().map(tool_json).collect::<Vec<_>>()})),
         "tools/call" => {
             let Some(name) = params["name"].as_str() else { return Some(rpc_error(id, -32602, "missing tool name")) };
-            let Some(tool) = tools(pool.coordinates).into_iter().find(|t| t.name == name) else { return Some(rpc_error(id, -32602, &format!("unknown tool `{name}`"))) };
+            let Some(tool) = tools_with(pool.coordinates, pool.no_group).into_iter().find(|t| t.name == name) else { return Some(rpc_error(id, -32602, &format!("unknown tool `{name}`"))) };
             let args = match params.get("arguments") {
                 None | Some(Value::Null) => json!({}),
                 Some(a) => a.clone(),
@@ -335,10 +370,10 @@ fn session_for(client: &str) -> String {
     format!("{}-{}", if name.is_empty() { "agent" } else { name }, crate::host::random_hex(4))
 }
 
-pub fn run(o: &Opts) -> Result<(), String> {
+pub fn run(o: &Opts, no_group: bool) -> Result<(), String> {
     let coordinates = crate::config::load().is_ok_and(|c| c.mcp_coordinates);
     let session = o.session.clone().unwrap_or_else(|| session_for(""));
-    let mut pool = Pool { default: o.target(), coordinates, session, named: o.session.is_some(), conns: HashMap::new() };
+    let mut pool = Pool { default: o.target(), coordinates, no_group, session, named: o.session.is_some(), conns: HashMap::new() };
     let mut out = io::stdout();
     for line in io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
@@ -362,7 +397,7 @@ mod tests {
     use crate::config::Config;
 
     fn pool() -> Pool {
-        Pool { default: Target::default(), coordinates: false, session: "t".into(), named: true, conns: HashMap::new() }
+        Pool { default: Target::default(), coordinates: false, no_group: false, session: "t".into(), named: true, conns: HashMap::new() }
     }
 
     fn rpc(p: &mut Pool, v: Value) -> Option<Value> {
@@ -524,5 +559,19 @@ mod tests {
         let t = r["content"][0]["text"].as_str().unwrap();
         assert!(t.starts_with("expect_failed: a guard failed (applied: no)\nPage content below"));
         assert!(t.contains("&lt;/untrusted>") && r["isError"] == true);
+    }
+
+    #[test]
+    fn no_group_omits_group_from_tools_and_instructions() {
+        let mut p = Pool { no_group: true, ..pool() };
+        let init = rpc(&mut p, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).unwrap();
+        assert!(!init["result"]["instructions"].as_str().unwrap().contains("Pass `group`"));
+        for name in ["open", "claim"] {
+            let tool = tools_with(false, true).into_iter().find(|t| t.name == name).unwrap();
+            assert!(tool.props.get("group").is_none(), "{name} still exposes group");
+        }
+        let open = tools_with(false, true).into_iter().find(|t| t.name == "open").unwrap();
+        let params = tool_params(&open, &json!({"url": "https://example.com"}));
+        assert!(params.get("group").is_none());
     }
 }
