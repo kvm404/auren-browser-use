@@ -1,0 +1,20 @@
+<!doctype html>
+<title>Kinds</title>
+<h1>Kinds</h1>
+<div id=keybox tabindex=0 style="padding:8px;border:1px solid #999">Key logger box</div>
+<div tabindex=-1>Not in the tab order</div>
+<div id=feed style="height:100px;overflow:auto;border:1px solid #000"></div>
+<div style="height:100px;overflow:auto"><p>Fits in its box</p></div>
+<div style="height:20px;overflow:hidden"><p>Clipped one</p><p>Clipped two</p><p>Clipped three</p></div>
+<div id=card draggable=true style="width:80px;height:40px;background:#ccf">Card A</div>
+<div id=bin role=region aria-label="Bin" style="width:160px;height:80px;margin-top:20px;border:2px dashed #888">Bin</div>
+<script>
+  const log = [];
+  for (let i = 1; i <= 40; i++) feed.append(Object.assign(document.createElement("p"), { textContent: "Row " + i }));
+  feed.onscroll = () => { if (!log.includes("feed scrolled")) log.push("feed scrolled"); };
+  keybox.onclick = () => log.push("keybox click");
+  keybox.onkeydown = (e) => log.push("keybox key=" + e.key);
+  card.ondragstart = (e) => e.dataTransfer.setData("text/plain", "card");
+  bin.ondragover = (e) => e.preventDefault();
+  bin.ondrop = (e) => { e.preventDefault(); log.push("dropped:" + e.dataTransfer.getData("text/plain")); };
+</script>

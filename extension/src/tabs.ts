@@ -69,9 +69,32 @@ export async function list() {
   return { tabs, untrusted: true };
 }
 
+/**
+ * Watches for top-frame loads that fail (net::ERR_CONNECTION_REFUSED, ERR_NAME_NOT_RESOLVED, ...: the tab then
+ * shows Chrome's error page) until stopped; `of(tab)` is the last one. ERR_ABORTED is left out: that's a load
+ * another one replaced, or a download.
+ */
+export function netErrors() {
+  const seen = new Map<number, string>();
+  const on = (d: chrome.webNavigation.WebNavigationFramedErrorCallbackDetails) => {
+    if (d.frameId === 0 && d.error !== "net::ERR_ABORTED") seen.set(d.tabId, d.error);
+  };
+  chrome.webNavigation.onErrorOccurred.addListener(on);
+  return { of: (tab: number) => seen.get(tab), stop: () => chrome.webNavigation.onErrorOccurred.removeListener(on) };
+}
+
 export async function open(session: string, url: string, active = false) {
   if (typeof url !== "string" || !url) fail("bad_request", "tabs.open needs a url");
   if (!allows(url)) fail("blocked_site", "that site is blocked by the site lists, or isn't http(s)");
+  const errors = netErrors(); // before the tab exists: a refused connection fails fast
+  try {
+    return await openTab(session, url, active, errors);
+  } finally {
+    errors.stop();
+  }
+}
+
+async function openTab(session: string, url: string, active: boolean, errors: ReturnType<typeof netErrors>) {
   let tab: chrome.tabs.Tab;
   let focusMayMove = false;
   const normal = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined);
@@ -87,7 +110,9 @@ export async function open(session: string, url: string, active = false) {
   await save();
   const done = await settled(tab.id!, 10_000);
   const t = await chrome.tabs.get(tab.id!).catch(() => tab);
-  return { tab: tab.id, url: t.url || t.pendingUrl || url, title: t.title ?? "", focus_may_move: focusMayMove, ...(done ? {} : { loading: true }), untrusted: true };
+  const net = errors.of(tab.id!);
+  return { tab: tab.id, url: t.url || t.pendingUrl || url, title: t.title ?? "", focus_may_move: focusMayMove, ...(done ? {} : { loading: true }),
+    ...(net ? { net_error: net } : {}), untrusted: true };
 }
 
 /** Waits up to `ms` for the tab's navigation to commit and its load to finish (no debugger needed); false if it didn't. */

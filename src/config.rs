@@ -1,4 +1,4 @@
-//! `$XDG_CONFIG_HOME/abu/config.toml`: site lists, upload folders, idle detach time.
+//! `$XDG_CONFIG_HOME/abu/config.toml`: site lists, upload folders, idle detach time, the agent cursor.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,13 +14,16 @@ pub struct Config {
     pub upload_dirs: Vec<String>,
     /// Seconds without page work before the debugger is detached.
     pub idle_detach: u32,
-    /// Let MCP agents click and drop at page coordinates (for canvases and the like). Off: refs only.
+    /// Let MCP agents click, hover, scroll and drop at page coordinates (canvases, maps). On by default
+    /// (docs/decisions/0010); false: refs only. Points are still checked against the site lists.
     pub mcp_coordinates: bool,
+    /// Show the agent's cursor in pages it acts on (an arrow, a ring on each press, the session's name).
+    pub cursor: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { allow: vec![], block: vec![], upload_dirs: vec![DOWNLOADS.into()], idle_detach: 30, mcp_coordinates: false }
+        Config { allow: vec![], block: vec![], upload_dirs: vec![DOWNLOADS.into()], idle_detach: 30, mcp_coordinates: true, cursor: true }
     }
 }
 
@@ -165,6 +168,15 @@ mod tests {
         assert!(toml::from_str::<Config>("blok = [\"x\"]").is_err());
         let c: Config = toml::from_str("block = [\"a.com\"]").unwrap();
         assert_eq!(c.idle_detach, 30);
+        assert!(c.mcp_coordinates, "coordinates are on unless turned off");
+        assert!(!toml::from_str::<Config>("mcp_coordinates = false").unwrap().mcp_coordinates);
+    }
+
+    #[test]
+    fn cursor_is_on_unless_turned_off() {
+        assert!(toml::from_str::<Config>("").unwrap().cursor);
+        assert!(!toml::from_str::<Config>("cursor = false").unwrap().cursor);
+        assert!(toml::from_str::<Config>("cursor = \"no\"").is_err());
     }
 
     #[test]

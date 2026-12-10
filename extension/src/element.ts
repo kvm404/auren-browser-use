@@ -3,7 +3,7 @@
  * world (page code can't see or touch it), aiming a click, and the `expect` guards.
  */
 import { fail } from "./errors";
-import { cdp, generation, openDialog } from "./debugger";
+import { afterDialog, blocked, cdp, generation, openDialog } from "./debugger";
 import { allows } from "./policy";
 import * as refs from "./refs";
 import { sessionOf } from "./tabs";
@@ -20,10 +20,14 @@ export function orDialog<T>(tab: number, p: Promise<T>): Promise<T | typeof DIAL
   });
 }
 
-/** A CDP command that gives up with dialog_open when a dialog blocks the page (the renderer would hang). */
+/**
+ * A CDP command that gives up with dialog_open when a dialog blocks the page (the renderer would hang): not
+ * sent at all while one is open, and given up on as soon as one opens.
+ */
 export async function send<T = any>(tab: number, method: string, params: object = {}, ms?: number): Promise<T> {
+  if (openDialog(tab)) blocked(tab);
   const r = await orDialog(tab, cdp<T>(tab, method, params, ms));
-  if (r === DIALOG) fail("dialog_open", "a JavaScript dialog blocks the page: answer it with dialog.answer");
+  if (r === DIALOG) blocked(tab);
   return r as T;
 }
 
@@ -105,6 +109,7 @@ async function world(tab: number, frameId: string, loaderId: string, fresh = fal
 
 /** Frees what page work left in the page (object handles); also forgets a closed tab's worlds. */
 export function release(tab: number) {
+  if (openDialog(tab)) return; // the renderer is blocked: the next page work frees them
   void cdp(tab, "Runtime.releaseObjectGroup", { objectGroup: "abu" }, 5_000).catch(() => {});
 }
 chrome.tabs.onRemoved.addListener((tab) => {
@@ -217,8 +222,34 @@ export async function inFrame<T = any>(tab: number, f: Frame, body: string, byVa
 
 const stale = (): never => fail("stale_ref", "the element is no longer on the page: take a new snapshot");
 
+/**
+ * Per tab, while an action without `expect` runs (retargeting): the refs resolve() moved to the element that
+ * replaced theirs, old -> new. A tab runs one action at a time (queue.ts), so one map per tab is enough.
+ */
+const moves = new Map<number, Map<string, string>>();
+
+/**
+ * Runs an action that may follow a re-render: with `allowed` (the call has no `expect`), a ref whose element
+ * is gone resolves to the one element of its frame that now has the same role and name, and the result says
+ * `retargeted: true` with the new ref under the param that held the old one (`ref`, `to`).
+ */
+export async function retargeting<T>(tab: number, allowed: boolean, p: Record<string, unknown>, work: () => Promise<T>): Promise<T> {
+  if (!allowed) return work();
+  const moved = new Map<string, string>();
+  moves.set(tab, moved);
+  try {
+    const r = await work();
+    if (!moved.size || !r || typeof r !== "object") return r;
+    const out: Record<string, unknown> = { ...r, retargeted: true };
+    for (const k of ["ref", "to"]) if (typeof p[k] === "string" && moved.has(p[k] as string)) out[k] = moved.get(p[k] as string);
+    return out as T;
+  } finally {
+    moves.delete(tab);
+  }
+}
+
 /** The ref's element, if it is still the one the snapshot showed: same document, same role and name. */
-export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>): Promise<Target> {
+export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>, follow = true): Promise<Target> {
   if (typeof ref !== "string" || !ref) fail("bad_request", "ref must be a ref from a snapshot, like e12");
   const r = refs.lookup(tab, ref as string) ?? stale();
   fs ??= await frames(tab);
@@ -230,14 +261,42 @@ export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>
     return null;
   });
   const n = ax?.nodes?.find((x: any) => x.backendDOMNodeId === r.backendNodeId);
+  // gone: not in the page's tree any more, or kept alive by the page but out of its document
+  if (follow && moves.has(tab) && (!n || (n.ignored && !(await callOn(tab, { ...r, frame: f! }, "function() { return this.isConnected; }").catch((e) => {
+    if (e.code === "dialog_open") throw e;
+    return false;
+  }))))) {
+    return resolve(tab, await rebind(tab, r, f!), fs, false);
+  }
   if (!n || (n.role?.value ?? "") !== r.role || (await shownName(tab, r, n)) !== r.name) stale();
   return { ...r, frame: f! };
 }
 
-/** The name a snapshot shows for a node: its accessible name, or for a nameless clickable its text. */
+/**
+ * The ref for the element that replaced a gone one: the only element in the same document whose role and
+ * accessible name are the ref's (one named by its text is never rebound). None or several: stale_ref.
+ */
+async function rebind(tab: number, r: refs.Ref, f: Frame): Promise<string> {
+  if (!r.name || refs.TEXT_NAMED.has(r.shown)) stale();
+  const doc = await inFrame(tab, f, "function() { return document; }", false);
+  const q = await send(tab, "Accessibility.queryAXTree", { objectId: doc.objectId, accessibleName: r.name, role: r.role }).catch((e) => {
+    if (e.code === "dialog_open") throw e;
+    return null;
+  });
+  const found = new Set<number>((q?.nodes ?? []).filter((x: any) => !x.ignored && x.backendDOMNodeId).map((x: any) => x.backendDOMNodeId));
+  found.delete(r.backendNodeId);
+  if (found.size !== 1) stale();
+  const m = await refs.minter(tab);
+  const ref = m.ref(f.id, f.loaderId, [...found][0], r.role, r.name, r.shown);
+  await m.save();
+  moves.get(tab)!.set(r.ref, ref);
+  return ref;
+}
+
+/** The name a snapshot shows for a node: its accessible name, or for a nameless clickable (draggable, focusable) its text. */
 export async function shownName(tab: number, r: { backendNodeId: number; shown: string }, node: any): Promise<string> {
   const name = String(node.name?.value ?? "");
-  if (name || r.shown !== "clickable") return name;
+  if (name || !refs.TEXT_NAMED.has(r.shown)) return name;
   const q = await send(tab, "Accessibility.queryAXTree", { backendNodeId: r.backendNodeId, role: "StaticText" }).catch((e) => {
     if (e.code === "dialog_open") throw e;
     return null;
@@ -252,7 +311,7 @@ export async function shownName(tab: number, r: { backendNodeId: number; shown: 
  */
 export async function gate(tab: number, session: string, t?: Target | null): Promise<Map<string, Frame>> {
   if (sessionOf(tab) !== session) fail("not_held", "this session doesn't hold that tab any more");
-  if (openDialog(tab)) fail("dialog_open", "a JavaScript dialog blocks the page: answer it with dialog.answer");
+  if (openDialog(tab)) blocked(tab);
   checkPage(await chrome.tabs.get(tab).then((x) => x.url ?? "", () => fail("no_tab", "there is no tab with that id (it was closed)")));
   const fs = await frames(tab);
   if (!frameAllowed(mainFrame(fs), fs)) fail("blocked_site", "this site is blocked by the site lists");
@@ -430,7 +489,11 @@ export async function arm(tab: number, session: string, t: Target, expect: Expec
       if (e.code === "dialog_open") throw e;
       return null;
     }),
-    off: () => inFrame(tab, t.frame, `function() { const s = (globalThis.__abuArms || {})['${token}']; if (s) s.off(); }`).then(() => {}, () => {}),
+    // A dialog the action opened keeps the page from answering: the watch comes down once it closes.
+    off: () => inFrame(tab, t.frame, `function() { const s = (globalThis.__abuArms || {})['${token}']; if (s) s.off(); }`).then(
+      () => {},
+      (e) => void (e?.code === "dialog_open" && afterDialog(tab, () => armed.off())),
+    ),
     holds: `(() => { const s = (globalThis.__abuArms || {})['${token}']; return !!s && s.holds(); })()`,
   };
   try {
@@ -501,10 +564,59 @@ export async function hits(tab: number, t: Target, x: number, y: number): Promis
   return Boolean(h) && (await callOn(tab, t, "function(h) { return within(this, h); }", [h.object]));
 }
 
-/** Click point: centre of the visible part, which must be the element's. */
+/** What a pointer lands on, as an agent reads it. Page-derived: results carrying it are untrusted. */
+export interface Hit { role: string; name: string; ref?: string }
+
+// Roles that say nothing about what was hit: the walk goes on to the element around them.
+const BLAND = new Set(["generic", "none", "presentation", "StaticText", "InlineTextBox", "LineBreak", "paragraph", "LabelText"]);
+
+/**
+ * The element a node belongs to, as a snapshot would name it: the node or its nearest accessibility ancestor
+ * that has a ref (from an earlier snapshot) or a telling role. Null when the tree can't say (it never fails
+ * the action, but for an open dialog).
+ */
+export async function describe(tab: number, f: Frame, backendNodeId: number): Promise<Hit | null> {
+  const ax = await send(tab, "Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: true }).catch((e) => {
+    if (e.code === "dialog_open") throw e;
+    return null;
+  });
+  const nodes: any[] = ax?.nodes ?? [];
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const first = nodes.find((x) => x.backendDOMNodeId === backendNodeId);
+  let n = first;
+  for (let i = 0; n && i < 30; i++, n = byId.get(n.parentId)) {
+    const role = String(n.role?.value ?? "");
+    const r = n.backendDOMNodeId ? refs.refOf(tab, f.id, f.loaderId, n.backendDOMNodeId) : undefined;
+    if (r && r.role === role) return { role: r.shown, name: r.name.slice(0, 100), ref: r.ref };
+    if (role === "RootWebArea") break; // the document itself names nothing: say the hit was a plain element
+    if (!n.ignored && role && !BLAND.has(role)) return { role, name: String(n.name?.value ?? "").slice(0, 100) };
+  }
+  return first ? { role: String(first.role?.value || "generic"), name: "" } : null;
+}
+
+/**
+ * What a pointer at a viewport point of the top frame lands on (null: nothing abu can name). Nothing is read
+ * from a frame the site lists block.
+ */
+export async function describePoint(tab: number, x: number, y: number, fs?: Map<string, Frame>): Promise<Hit | null> {
+  const vp = (await send(tab, "Page.getLayoutMetrics")).cssVisualViewport;
+  const hit = await send(tab, "DOM.getNodeForLocation", { x: Math.round(x + vp.pageX), y: Math.round(y + vp.pageY), includeUserAgentShadowDOM: false }).catch((e) => {
+    if (e.code === "dialog_open") throw e;
+    return null;
+  });
+  if (!hit) return null;
+  fs ??= await frames(tab);
+  const f = fs.get(hit.frameId);
+  return f && frameAllowed(f, fs) ? describe(tab, f, hit.backendNodeId) : null;
+}
+
+/** Click point: centre of the visible part, which must be the element's. When it isn't, says what covers it. */
 export async function aim(tab: number, t: Target) {
   const p = await visiblePoint(tab, t);
-  if (!(await hits(tab, t, p.x + p.sx, p.y + p.sy))) fail("not_hit", "something else covers the element at its click point", "no");
+  if (!(await hits(tab, t, p.x + p.sx, p.y + p.sy))) {
+    const by = await describePoint(tab, p.x, p.y);
+    fail("not_hit", "something else covers the element at its click point", "no", by ? { covered_by: by, untrusted: true } : undefined);
+  }
   return p;
 }
 

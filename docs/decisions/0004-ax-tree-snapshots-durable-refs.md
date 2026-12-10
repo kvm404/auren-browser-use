@@ -17,3 +17,8 @@ DOM, leaves nothing in the page, and is less code.
 **Consequences.** Reading needs the debugger attached (the "started debugging" bar shows during a turn and
 goes at `turn.end`). Large pages give large AX trees; the extension trims them before anything leaves the
 browser.
+
+**Amended 2026-12-10.** An action without `expect` now follows a re-render: when its ref's node is gone and
+exactly one element in the same frame has the same role and name, the action uses it and the result says
+`retargeted: true` with the new ref. Zero or several matches, text-named or unnamed refs, read-only calls and
+any action with `expect` still fail `stale_ref`, so confirmations stay bound to the exact element.

@@ -2,7 +2,7 @@
  * What an action did, as text: settle the page, take a snapshot with the session's baseline options, and
  * return it as a line diff against that baseline (or in full). docs/architecture.md, Page model.
  */
-import { generation, onCdpEvent, openDialog } from "./debugger";
+import { cdp, generation, onCdpEvent, openDialog } from "./debugger";
 import { frames, inFrame, mainFrame, navigated, sleep } from "./element";
 import { allows } from "./policy";
 import * as refs from "./refs";
@@ -30,18 +30,32 @@ export async function take(session: string, tab: number, opts: snapshot.Options)
   return { snap, revision: b.revision };
 }
 
-export interface Watch { nav: boolean; loaded: boolean; gen: number; stop: () => void }
+export interface Watch { nav: boolean; loaded: boolean; gen: number; fetching: Set<string>; stop: () => void }
 
-/** Follows the tab's top frame from before an action: did a navigation start, did it finish loading. */
+/**
+ * Follows the tab's top frame from before an action: did a navigation start, did it finish loading. Also
+ * which fetch/XHR requests the page started since, and hasn't finished (Network is on only meanwhile).
+ */
 export async function watch(tab: number): Promise<Watch> {
   const main = (await chrome.debugger.getTargets()).find((t) => t.tabId === tab && t.type === "page")?.id;
-  const w: Watch = { nav: false, loaded: false, gen: generation(tab), stop: () => {} };
-  w.stop = onCdpEvent((t, method, p) => {
+  const w: Watch = { nav: false, loaded: false, gen: generation(tab), fetching: new Set(), stop: () => {} };
+  const off = onCdpEvent((t, method, p) => {
     if (t !== tab) return;
     if (method === "Page.frameStartedLoading" && p.frameId === main) [w.nav, w.loaded] = [true, false];
     else if (method === "Page.frameStoppedLoading" && p.frameId === main) w.loaded = true;
     else if (method === "Page.frameNavigated" && !p.frame?.parentId && p.type === "BackForwardCacheRestore") [w.nav, w.loaded] = [true, true];
+    else if (method === "Network.requestWillBeSent" && (p.type === "Fetch" || p.type === "XHR")) w.fetching.add(p.requestId);
+    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") w.fetching.delete(p.requestId);
   });
+  let on = true;
+  w.stop = () => {
+    if (!on) return;
+    on = false;
+    off();
+    if (generation(tab) === w.gen) void cdp(tab, "Network.disable").catch(() => {});
+  };
+  // without it the action just doesn't wait for requests; not while a dialog blocks the page (dialog.answer)
+  if (!openDialog(tab)) await cdp(tab, "Network.enable").catch(() => {});
   setTimeout(w.stop, 70_000); // in case the action failed before settling (settle stops it otherwise)
   return w;
 }
@@ -52,10 +66,14 @@ const QUIET = `function() {
   return new Promise(resolve => {
     let quiet, cap;
     const seen = new WeakMap();
+    // the agent's cursor (cursor.ts) coming in or going is not the page changing
+    const ours = n => n.nodeType === 1 && n.hasAttribute('abu-cursor');
+    const cursor = r => ours(r.target) || (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(ours));
     const done = settled => { obs.disconnect(); clearTimeout(quiet); clearTimeout(cap); resolve(settled); };
     const obs = new MutationObserver(records => {
       let news = false;
       for (const r of records) {
+        if (cursor(r)) continue;
         if (r.type !== 'attributes') { news = true; continue; }
         const n = (seen.get(r.target) || 0) + 1;
         seen.set(r.target, n);
@@ -69,10 +87,15 @@ const QUIET = `function() {
   });
 }`;
 
+/** At most this long past the first quiet for the fetch/XHR requests the action started to come back. */
+const FETCHES_MS = 1500;
+
 /**
  * Waits up to 150 ms for a navigation to start (or expects one), then for its load (10 s), then for 150 ms
- * without DOM changes (at most 2 s). A dialog ends the wait. True when the page got quiet. If the debugger
- * was re-attached meanwhile (its events were lost), the tab's own load state says when it's loaded.
+ * without DOM changes (at most 2 s). When it's quiet with a fetch/XHR request the action started still out,
+ * waits for the requests (FETCHES_MS in all) and for quiet again. A dialog ends the wait. True when the page
+ * got quiet. If the debugger was re-attached meanwhile (its events were lost), the tab's own load state says
+ * when it's loaded.
  */
 export async function settle(tab: number, w: Watch, expectNav = false): Promise<boolean> {
   const dialog = () => Boolean(openDialog(tab));
@@ -90,10 +113,18 @@ export async function settle(tab: number, w: Watch, expectNav = false): Promise<
   try {
     if (!expectNav) await until(() => w.nav, 150);
     if ((w.nav || expectNav) && !(await until(loaded, 10_000))) return false;
-    for (let i = 0; i < 2 && !dialog(); i++) {
+    let fetches = 0; // when waiting for requests stops
+    for (let i = 0; i < 2 && !dialog(); ) {
       // Capped here too: page timers can be throttled far past the page-side cap.
       const r = await Promise.race([inFrame(tab, mainFrame(await frames(tab)), QUIET).catch(() => null), sleep(2500).then(() => false)]);
-      if (typeof r === "boolean") return r && !dialog();
+      if (typeof r === "boolean") {
+        const out = () => w.fetching.size > 0 && generation(tab) === w.gen;
+        if (!r || dialog() || !out() || (fetches && Date.now() >= fetches)) return r && !dialog();
+        fetches ||= Date.now() + FETCHES_MS;
+        await until(() => !out(), fetches - Date.now());
+        continue; // what came back is shown once the page is quiet again
+      }
+      i++;
       if (w.nav && !(await until(loaded, 10_000))) return false; // the document went away under us
     }
     return false;

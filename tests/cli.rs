@@ -199,6 +199,37 @@ fn errors_go_to_stderr_with_exit_1() {
 }
 
 #[test]
+fn click_flags_are_forwarded() {
+    let fx = Fixture::new(handler);
+    for args in [&["click", "3", "e1"][..], &["click", "3", "--x", "10.5", "--y", "20"], &["click", "3", "e2", "--button", "right", "--count", "2"], &["click", "3", "e4", "--force"]] {
+        let (_, err, code) = text(&fx.abu(args));
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+    }
+    let clicks: Vec<Value> = fx.seen().into_iter().filter(|m| m["method"] == "input.click").map(|m| m["params"].clone()).collect();
+    assert_eq!(clicks[0], json!({"tab": 3, "ref": "e1"}));
+    assert_eq!(clicks[1], json!({"tab": 3, "x": 10.5, "y": 20.0}));
+    assert_eq!(clicks[2], json!({"tab": 3, "ref": "e2", "button": "right", "count": 2}));
+    assert_eq!(clicks[3], json!({"tab": 3, "ref": "e4", "force": true}));
+    // a ref or a whole point; force never with a point
+    for bad in [&["click", "3"][..], &["click", "3", "--x", "1"], &["click", "3", "e1", "--x", "1", "--y", "2"], &["click", "3", "--x", "1", "--y", "2", "--force"]] {
+        assert_eq!(text(&fx.abu(bad)).2, Some(2), "{bad:?}");
+    }
+}
+
+#[test]
+fn mcp_offers_points_by_default_and_forwards_force() {
+    let fx = Fixture::new(handler);
+    let mut m = Mcp::start(&fx);
+    let r = m.tool("click", json!({"tab": 7, "x": 5, "y": 6}));
+    assert!(r["result"].is_object(), "{r}");
+    let r = m.tool("click", json!({"tab": 7, "ref": "e1", "force": true}));
+    assert!(r["result"].is_object(), "{r}");
+    let clicks: Vec<Value> = fx.seen().into_iter().filter(|m| m["method"] == "input.click").map(|m| m["params"].clone()).collect();
+    assert_eq!(clicks[0], json!({"tab": 7, "x": 5, "y": 6}));
+    assert_eq!(clicks[1], json!({"tab": 7, "ref": "e1", "force": true}));
+}
+
+#[test]
 fn usage_errors_exit_2() {
     let fx = Fixture::new(handler);
     assert_eq!(text(&fx.abu(&["open"])).2, Some(2));
@@ -302,7 +333,7 @@ fn mcp_rejects_bad_envelopes() {
     let mut line = String::new();
     m.out.read_line(&mut line).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["error"]["code"], -32700);
-    let r = m.tool("click", json!({"tab": 7, "ref": "e1", "x": 5, "y": 5}));
+    let r = m.tool("click", json!({"tab": 7, "ref": "e1", "strategy": "script"}));
     assert_eq!(r["error"]["code"], -32602);
     assert!(m.ask(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))["result"].is_object());
 }

@@ -2,7 +2,8 @@
  * The page methods and the common path every page and input method takes: the tab's queue, the hold, the
  * site policy, the debugger, and no work while a JavaScript dialog blocks the page.
  */
-import { acting, fail } from "./errors";
+import { AbuError, acting, fail } from "./errors";
+import * as cursor from "./cursor";
 import * as debug from "./debugger";
 import * as el from "./element";
 import { baseline, DEFAULT, observe, settle, take, watch } from "./observe";
@@ -23,15 +24,21 @@ export function withPage<T>(tab: number, session: string, work: () => Promise<T>
     const t = await tabs.held(tab, session);
     el.checkPage(t.url || t.pendingUrl || "");
     await debug.attach(tab, session);
-    if (debug.openDialog(tab)) fail("dialog_open", "a JavaScript dialog blocks the page: answer it with dialog.answer");
+    if (debug.openDialog(tab)) debug.blocked(tab);
     const stop = acts ? await el.live(tab) : null;
     try {
-      return await work();
+      return withDialog(tab, await work());
     } finally {
       await stop?.();
       el.release(tab);
     }
   });
+}
+
+/** An action's result, with the dialog it opened (if one is open now): answer it with dialog.answer. */
+function withDialog<T>(tab: number, r: T): T {
+  const dialog = debug.openDialog(tab);
+  return dialog && r && typeof r === "object" && "observation" in r ? { ...r, dialog } : r;
 }
 
 const page = async (tab: number) => {
@@ -48,28 +55,60 @@ function navAction(p: P): "url" | "back" | "forward" | "reload" {
   return action;
 }
 
+/** The top document's HTTP status (404, 500, ...), when it came over HTTP; read in abu's world, after the load. */
+async function httpStatus(tab: number): Promise<number | null> {
+  if (debug.openDialog(tab)) return null;
+  const s = await el.inFrame(tab, el.mainFrame(await el.frames(tab)), "function() { const n = performance.getEntriesByType('navigation')[0]; return n ? n.responseStatus : 0; }").catch(() => 0);
+  return typeof s === "number" && s > 0 ? s : null;
+}
+
+/** What a navigation's load came to: the network error that put Chrome's error page up, or the HTTP status. */
+async function loadOutcome(tab: number, net: string | undefined): Promise<Record<string, unknown>> {
+  if (net) return { net_error: net };
+  const status = await httpStatus(tab);
+  return status === null ? {} : { http_status: status };
+}
+
+/** navigate's gate: Chrome's error page (a load that failed, net_error) is left by navigating, so it doesn't block that. */
+async function navGate(tab: number, session: string) {
+  try {
+    await el.gate(tab, session);
+  } catch (e) {
+    if (!(e instanceof AbuError && e.code === "blocked_site" && el.mainFrame(await el.frames(tab)).url.startsWith("chrome-error://"))) throw e;
+  }
+}
+
 export function navigate(tab: number, session: string, p: P) {
   const action = navAction(p);
   return acting(async (sent) => {
     const w = await watch(tab);
-    let expectNav = true;
-    await el.gate(tab, session);
-    if (action === "url") {
-      sent();
-      expectNav = Boolean((await el.send(tab, "Page.navigate", { url: p.url })).loaderId); // none: same-document
-    } else if (action === "reload") {
-      sent();
-      await el.send(tab, "Page.reload");
-    } else {
-      const h = await el.send(tab, "Page.getNavigationHistory");
-      const entry = h.entries[h.currentIndex + (action === "back" ? -1 : 1)];
-      if (!entry) w.stop(), fail("bad_request", `there's no page to go ${action} to`);
-      await el.gate(tab, session);
-      sent();
-      await el.send(tab, "Page.navigateToHistoryEntry", { entryId: entry.id });
+    const errors = tabs.netErrors();
+    try {
+      let expectNav = true;
+      let net: string | undefined;
+      await navGate(tab, session);
+      if (action === "url") {
+        sent();
+        const r = await el.send(tab, "Page.navigate", { url: p.url });
+        expectNav = Boolean(r.loaderId); // none: same-document
+        if (r.errorText && r.errorText !== "net::ERR_ABORTED") net = r.errorText;
+      } else if (action === "reload") {
+        sent();
+        await el.send(tab, "Page.reload");
+      } else {
+        const h = await el.send(tab, "Page.getNavigationHistory");
+        const entry = h.entries[h.currentIndex + (action === "back" ? -1 : 1)];
+        if (!entry) w.stop(), fail("bad_request", `there's no page to go ${action} to`);
+        await navGate(tab, session);
+        sent();
+        await el.send(tab, "Page.navigateToHistoryEntry", { entryId: entry.id });
+      }
+      const settled = await settle(tab, w, expectNav);
+      const outcome = await loadOutcome(tab, net ?? errors.of(tab));
+      return { ...(await page(tab)), ...outcome, observation: await observe(session, tab, settled), untrusted: true };
+    } finally {
+      errors.stop();
     }
-    const settled = await settle(tab, w, expectNav);
-    return { ...(await page(tab)), observation: await observe(session, tab, settled), untrusted: true };
   });
 }
 
@@ -83,12 +122,18 @@ export function navigateWithoutDebugger(tab: number, session: string, p: P) {
   return inTab(tab, () => acting(async (sent) => {
     const t = await tabs.held(tab, session);
     el.checkPage(t.url || t.pendingUrl || "");
-    sent();
-    if (action === "url") await chrome.tabs.update(tab, { url: p.url });
-    else if (action === "reload") await chrome.tabs.reload(tab);
-    else await (action === "back" ? chrome.tabs.goBack(tab) : chrome.tabs.goForward(tab)).catch(() => fail("bad_request", `there's no page to go ${action} to`, "no"));
-    const done = await tabs.settled(tab, 30_000);
-    return { ...(await page(tab)), observation: null, ...(done ? {} : { loading: true }), debugger: false, untrusted: true };
+    const errors = tabs.netErrors();
+    try {
+      sent();
+      if (action === "url") await chrome.tabs.update(tab, { url: p.url });
+      else if (action === "reload") await chrome.tabs.reload(tab);
+      else await (action === "back" ? chrome.tabs.goBack(tab) : chrome.tabs.goForward(tab)).catch(() => fail("bad_request", `there's no page to go ${action} to`, "no"));
+      const done = await tabs.settled(tab, 30_000);
+      const net = errors.of(tab);
+      return { ...(await page(tab)), observation: null, ...(done ? {} : { loading: true }), ...(net ? { net_error: net } : {}), debugger: false, untrusted: true };
+    } finally {
+      errors.stop();
+    }
   }));
 }
 
@@ -131,6 +176,7 @@ export async function snapshot(tab: number, session: string, p: P) {
   const snap = (await read(tab, part)) ?? el.navigated();
   const out: Record<string, unknown> = { ...(await meta()), snapshot: snap.text, revision: null, refs: snap.refs, truncated: snap.truncated, untrusted: true };
   if (snap.found !== undefined) out.found = snap.found;
+  if (snap.more) out.more = true;
   return out;
 }
 
@@ -186,7 +232,7 @@ export async function screenshot(tab: number, session: string, p: P) {
   const stop = await el.live(tab);
   let shot: { data: string };
   try {
-    shot = await el.send(tab, "Page.captureScreenshot", format === "jpeg" ? { format, quality } : { format }, 10_000);
+    shot = await cursor.hiddenDuring(tab, () => el.send(tab, "Page.captureScreenshot", format === "jpeg" ? { format, quality } : { format }, 10_000));
   } catch (e: any) {
     if (e?.code === "timeout") fail("timeout", "the tab didn't draw in 10 s: its window may be hidden or minimized; activate the tab or show its window, then try again");
     throw e;
@@ -299,7 +345,7 @@ export async function answer(tab: number, session: string, p: P) {
       const stop = await el.live(tab);
       try {
         const settled = await settle(tab, w);
-        return { observation: await observe(session, tab, settled), untrusted: true };
+        return withDialog(tab, { observation: await observe(session, tab, settled), untrusted: true });
       } finally {
         await stop();
       }

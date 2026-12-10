@@ -288,6 +288,7 @@ fn startup_publishes_socket_and_sidecar() {
     assert!(policy["upload_dirs"][0].as_str().unwrap().ends_with("/home/Downloads"), "{policy}");
     assert_eq!(policy["upload_dirs"].as_array().unwrap().len(), 1);
     assert_eq!((&policy["allow"], &policy["block"], &policy["idle_detach"]), (&json!([]), &json!([]), &json!(30)));
+    assert_eq!(policy["cursor"], true, "the agent cursor is on unless config.toml turns it off");
 
     let sock = sb.wait_socket();
     let name = sock.file_name().unwrap().to_str().unwrap();

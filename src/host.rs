@@ -435,7 +435,7 @@ pub fn run() -> Result<(), String> {
 }
 
 fn policy_of(c: &Config) -> Value {
-    json!({"allow": c.allow, "block": c.block, "upload_dirs": c.upload_dirs, "idle_detach": c.idle_detach})
+    json!({"allow": c.allow, "block": c.block, "upload_dirs": c.upload_dirs, "idle_detach": c.idle_detach, "cursor": c.cursor})
 }
 
 /// The browser that started us. `ABU_HOST_BROWSER=<kind>:<user-data-dir>` stands in for the parent process

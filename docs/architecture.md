@@ -145,8 +145,9 @@ removes them on exit only if they are still its own (same inode, same instance i
   baseline, or a full snapshot when there's no baseline, the options differ or the document changed. Durable
   refs keep unchanged lines identical, so diffs stay small.
 - **Settling** (before an observation): wait up to 150 ms for a navigation to start; if one did, wait for its
-  load up to 10 s; then wait for 150 ms without DOM mutations, at most 2 s. A dialog opening ends the wait.
-  The result says `settled: true | false`.
+  load up to 10 s; then wait for 150 ms without DOM mutations, at most 2 s. Fetch/XHR requests started since
+  the action began (Network is enabled only meanwhile) are waited for, 1.5 s at most, then quiet again. A dialog
+  opening ends the wait. The result says `settled: true | false`.
 - **Read-back checks**: `type` re-reads the field and compares (it never echoes a password field's value);
   `click` reports whether the press reached the element: a hit test at the point before pressing, then a
   watch on the trusted events there, kept in an isolated world (`Page.createIsolatedWorld`) where page code
@@ -208,6 +209,25 @@ What Chromium needed (found while building M3):
 - While a JavaScript dialog is open, CDP calls that run page script never return: page work stops waiting when
   a dialog opens, and `dialog.answer` runs outside the tab's queue so it can unblock a stuck action.
 
+### Cursor
+
+So a person watching can follow an agent, `cursor.ts` draws a cursor in the top frame of the page it acts on:
+an orange arrow that moves to each input point, a ring per press (a diamond for the right button, one ring per
+click of a double click), a grab and a release for a drag, chevrons for a scroll, and the session's name. The
+arrow's shape and motion are adapted from Open Browser Use (MIT): springs along the best of a few curved paths,
+turned along the path and narrowed by speed, a short straight "scoot" for small moves, a brief wiggle on arrival,
+and a scale-and-blur in and out (it fades after 15 s idle). Its tip is the input point, and each action's effect
+plays when the tip gets there. The frame loop (requestAnimationFrame, with a timer for a tab that isn't drawing)
+stops once everything has settled. It is
+fire-and-forget: drawing goes straight to `chrome.debugger` with its own short timeout (never `cdp()`, whose
+timeout resets the attachment), is never awaited by the action, and drops every failure. It lives in its own
+isolated world, in a closed shadow root inside an `inert`, `aria-hidden`, `pointer-events: none` popover (the
+top layer, above modal dialogs and fullscreen), animated with transforms only. So it is out of the AX
+snapshot and out of `DOM.getNodeForLocation` hit tests; the settle observer skips mutations of it; and
+`page.screenshot` hides it (inside its shadow root, so nothing the page observes changes) while it captures.
+A new document gets a new one, starting where the last one was. `cursor = false` in config.toml (passed in
+`policy.set`) means it is never injected.
+
 ## Events
 
 Each event has a per-host sequence number `seq`. A client that reconnects can't know what it missed: it
@@ -250,9 +270,11 @@ frame). An about:blank or about:srcdoc document is judged by the origin it inher
 - **Uploads** only from folders in `config.toml` `upload_dirs` (default `~/Downloads`; the setup screen and
   `abu setup uploads` switch between off, Downloads and full access), after resolving symlinks. The host
   rereads the file on each upload, so a change applies without restarting the browser.
-- **Narrow agent surface.** `page.eval`, coordinate clicks and `strategy: "script"` exist for trusted code
-  (Auren's own checks). `abu mcp` doesn't offer them; coordinate clicks and drops only when config.toml
-  says `mcp_coordinates = true` (for canvases), and still only in frames the site lists allow.
+- **Narrow agent surface.** `page.eval`, raw calls and `strategy: "script"` exist for trusted code (Auren's
+  own checks); `abu mcp` doesn't offer them, nor cookies or storage. It does offer coordinate clicks, hovers,
+  wheels and drops (unless config.toml says `mcp_coordinates = false`), only in frames the site lists allow,
+  each reporting what the point hit; and `force` on a ref click, a script click past a cover that keeps the
+  site lists and guards and says what covered the element (decision 0010).
 - **Other extensions' frames.** Chrome drops an extension's debugger from a page while a frame of another
   extension loads in it, and refuses to attach while one is there. abu re-attaches (for about 3 s) and
   sends reads again; a command that acts on the page is never sent again (the page may be another document

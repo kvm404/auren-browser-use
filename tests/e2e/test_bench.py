@@ -217,10 +217,11 @@ class ExtensionFrames(unittest.TestCase):
 
 class McpCoordinates(unittest.TestCase):
     def test_tools(self):
-        for opted in (False, True):
+        # On by default (docs/decisions/0010); config.toml can turn them off.
+        for config, opted in (("mcp_coordinates = false\n", False), ("", True), ("mcp_coordinates = true\n", True)):
             with tempfile.TemporaryDirectory(prefix="abu-mcp-") as d:
                 Path(d, "abu").mkdir()
-                Path(d, "abu", "config.toml").write_text("mcp_coordinates = true\n" if opted else "")
+                Path(d, "abu", "config.toml").write_text(config)
                 env = {"PATH": "/usr/bin:/bin", "HOME": d, "XDG_CONFIG_HOME": d, "XDG_RUNTIME_DIR": d}
                 out = subprocess.run([str(ABU), "mcp"], env=env, input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n",
                                      capture_output=True, text=True, timeout=30).stdout
@@ -228,6 +229,10 @@ class McpCoordinates(unittest.TestCase):
                 self.assertTrue({"activate", "wait", "drag"} <= tools.keys())
                 self.assertEqual("x" in tools["click"]["inputSchema"]["properties"], opted)
                 self.assertEqual("to_x" in tools["drag"]["inputSchema"]["properties"], opted)
+                self.assertEqual("x" in tools["hover"]["inputSchema"]["properties"], opted)
+                self.assertEqual("x" in tools["scroll"]["inputSchema"]["properties"], opted)
+                self.assertIn("force", tools["click"]["inputSchema"]["properties"])
+                self.assertNotIn("strategy", tools["click"]["inputSchema"]["properties"])
 
 
 if __name__ == "__main__":

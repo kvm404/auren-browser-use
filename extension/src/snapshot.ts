@@ -16,10 +16,15 @@ export interface Options {
   /** Only lines holding this text (any case), with the row or list item around each, and the lines above them. */
   find?: string;
 }
-export interface Snapshot { text: string; refs: Record<string, { role: string; name: string }>; truncated: boolean; doc: string; found?: number }
+export interface Snapshot {
+  text: string; refs: Record<string, { role: string; name: string }>; truncated: boolean; doc: string;
+  /** `find`: how many lines hold the text; `more` when only the first FIND_SHOWN of them are shown. */
+  found?: number; more?: boolean;
+}
 
 const MAX_NODES = 100_000;
 const FIND_CHARS = 5_000_000; // how much of the page `find` looks through
+const FIND_SHOWN = 200; // matches `find` shows (all are counted)
 // Date, time and colour inputs are one field each (their parts inside are Chrome's own).
 const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option",
   "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "treeitem", "DisclosureTriangle",
@@ -55,17 +60,29 @@ function shortUrl(url: string, base: string) {
   }
 }
 
-interface DomFact { password?: boolean; clickable?: boolean; src?: string }
+interface DomFact { password?: boolean; clickable?: boolean; src?: string; scrollable?: boolean; draggable?: boolean; focusable?: boolean }
 
-/** What the AX tree doesn't say: password inputs, iframe sources, and elements that look clickable. */
+/**
+ * What the AX tree doesn't say: password inputs, iframe sources, elements that look clickable, and elements
+ * an agent can act on without them being controls: scroll containers (overflow auto or scroll, with more
+ * content than fits), draggable="true" elements, and elements put in the tab order (tabindex >= 0).
+ */
 async function domFacts(tab: number): Promise<Map<number, DomFact>> {
-  const s = await send(tab, "DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] });
+  const s = await send(tab, "DOMSnapshot.captureSnapshot", { computedStyles: ["cursor", "overflow-x", "overflow-y"], includeDOMRects: true });
   const str: string[] = s.strings;
   const out = new Map<number, DomFact>();
+  const scrolls = (o: string | undefined) => o === "auto" || o === "scroll" || o === "overlay";
   for (const d of s.documents) {
     const n = d.nodes;
     const cursor = new Map<number, string>();
-    d.layout.nodeIndex.forEach((ni: number, li: number) => cursor.set(ni, str[d.layout.styles[li][0]]));
+    const scroller = new Set<number>();
+    d.layout.nodeIndex.forEach((ni: number, li: number) => {
+      const st: number[] = d.layout.styles[li];
+      cursor.set(ni, str[st[0]]);
+      const sr: number[] | undefined = d.layout.scrollRects?.[li], cr: number[] | undefined = d.layout.clientRects?.[li];
+      if (!sr || !cr || cr[2] < 1 || cr[3] < 1) return;
+      if ((scrolls(str[st[2]]) && sr[3] > cr[3] + 1) || (scrolls(str[st[1]]) && sr[2] > cr[2] + 1)) scroller.add(ni);
+    });
     for (let i = 0; i < n.backendNodeId.length; i++) {
       const tag = str[n.nodeName[i]];
       const attrs: number[] = n.attributes?.[i] ?? [];
@@ -78,7 +95,12 @@ async function domFacts(tab: number): Promise<Map<number, DomFact>> {
       if (tag === "IFRAME" || tag === "FRAME") f.src = attr("src") ?? "";
       const c = cursor.get(i);
       if (c !== undefined && ((c === "pointer" && cursor.get(n.parentIndex[i]) !== "pointer") || attr("onclick") !== undefined)) f.clickable = true;
-      if (f.password || f.clickable || f.src !== undefined) out.set(n.backendNodeId[i], f);
+      // the page's own scroller (html, body) is scrolled without a ref
+      if (scroller.has(i) && tag !== "HTML" && tag !== "BODY") f.scrollable = true;
+      if (c !== undefined && attr("draggable")?.toLowerCase() === "true") f.draggable = true;
+      const ti = attr("tabindex");
+      if (c !== undefined && ti !== undefined && /^\s*\d+\s*$/.test(ti)) f.focusable = true;
+      if (f.password || f.clickable || f.src !== undefined || f.scrollable || f.draggable || f.focusable) out.set(n.backendNodeId[i], f);
     }
   }
   return out;
@@ -175,14 +197,22 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
       const props: Record<string, any> = Object.fromEntries((n.properties ?? []).map((p: any) => [p.name, p.value?.value]));
       let shown = role;
       let interactive = INTERACTIVE.has(role);
+      const fact = back ? dom.get(back) : undefined;
       if (!interactive && props.editable && props.focusable) [shown, interactive] = ["textbox", true];
-      if (!interactive && !inside && back && dom.get(back)?.clickable && !hasInteractive(n)) [shown, interactive] = ["clickable", true];
+      if (!interactive && !inside && fact?.clickable && !hasInteractive(n)) [shown, interactive] = ["clickable", true];
       const leaf = LEAF.has(role) || shown === "textbox";
-      if (!interactive && (FLAT.has(role) || (!name && (role === "group" || role === "Section")) || (opts.interactive && role !== "heading"))) {
+      // Not a control, but something to scroll, drag or focus: it gets a ref. One with no role of its own is
+      // shown by what it is (`scrollable`, `draggable`, `focusable`); the others are flags after the ref.
+      const focusable = !interactive && !inside && fact?.focusable === true && !hasInteractive(n);
+      const kinds = [fact?.scrollable && !leaf && "scrollable", fact?.draggable && "draggable", focusable && "focusable"].filter(Boolean) as string[];
+      if (kinds.length && !interactive && (FLAT.has(role) || ((role === "Section" || role === "group") && !name) || !role)) shown = kinds.shift()!;
+      const marked = !interactive && (shown !== role || kinds.length > 0);
+      if (!interactive && !marked && (FLAT.has(role) || (!name && (role === "group" || role === "Section")) || (opts.interactive && role !== "heading"))) {
         return kids(depth, ctx, inside);
       }
-      const label = name || (shown === "clickable" ? textOf(n) : "");
+      const label = name || (refs.TEXT_NAMED.has(shown) ? textOf(n) : "");
       let s = "";
+      for (const k of kinds) s += ` [${k}]`;
       if (props.level) s += ` [level=${props.level}]`;
       if (props.checked === "true") s += " [checked]";
       else if (props.checked === "mixed") s += " [checked=mixed]";
@@ -197,9 +227,10 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
           if (v) s += ": [password]";
         } else if (v !== undefined && v !== "") s += ": " + q(cut(String(v), 300));
       }
+      if (role === "combobox") s += optionsHint(n, byId);
       const named = CONTAINER.has(role) && name !== "";
-      push({ depth, s, shown, label, mint: (interactive || named) && back ? { frame: f, back, role } : undefined });
-      if (!leaf) kids(depth + 1, label, inside || interactive);
+      push({ depth, s, shown, label, mint: (interactive || named || marked) && back ? { frame: f, back, role } : undefined });
+      if (!leaf) kids(depth + 1, label, inside || interactive || shown === "focusable");
     };
 
     const start = opts.scope && f.id === opts.scope.frameId ? opts.scope.backendNodeId : undefined;
@@ -227,8 +258,8 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
   const top = opts.scope ? fs.get(opts.scope.frameId) : main;
   if (top && trees.has(top.id)) walkFrame(top, 0);
 
-  // A nameless clickable is named by its text, read the way an action re-reads it (element.shownName).
-  for (const l of lines.filter((x) => x.shown === "clickable" && x.mint).slice(0, 300)) {
+  // A nameless clickable (or draggable, focusable) is named by its text, read the way an action re-reads it (element.shownName).
+  for (const l of lines.filter((x) => refs.TEXT_NAMED.has(x.shown ?? "") && x.mint).slice(0, 300)) {
     const r = await send(tab, "Accessibility.queryAXTree", { backendNodeId: l.mint!.back, role: "StaticText" }).catch((e) => {
       if (e.code === "dialog_open") throw e;
       return null;
@@ -267,18 +298,39 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
   await m.save();
   const out: Snapshot = { text, refs: shownRefs, truncated, doc: main.loaderId };
   if (keep) out.found = keep.count;
+  if (keep && keep.count > FIND_SHOWN) out.more = true;
   return out;
 }
 
-/** Which lines `find` shows: each match (at most 200), the row or list item around it, and the lines above. */
+const OPTIONS_SHOWN = 5;
+
+/** A select's first few options (a combobox doesn't show its insides), e.g. ` [options: "S", "M", … 9 in all]`; "" when none are in the tree. */
+function optionsHint(n: any, byId: Map<string, any>): string {
+  const names: string[] = [];
+  let count = 0;
+  const go = (x: any, depth: number) => {
+    if (!x || depth > 3 || count > 1000) return;
+    const r = x.role?.value;
+    if (r === "option" || r === "MenuListOption") {
+      if (count++ < OPTIONS_SHOWN) names.push(q(cut(flat(String(x.name?.value ?? "")), 40)));
+      return;
+    }
+    for (const id of x.childIds ?? []) go(byId.get(id), depth + 1);
+  };
+  for (const id of n.childIds ?? []) go(byId.get(id), 1);
+  if (!count) return "";
+  return ` [options: ${names.join(", ")}${count > OPTIONS_SHOWN ? `, … ${count} in all` : ""}]`;
+}
+
+/** Which lines `find` shows: each match (the first FIND_SHOWN), the row or list item around it, and the lines above; and how many match. */
 function found(lines: Line[], find: string) {
   const f = find.toLowerCase();
   const keep = new Array<boolean>(lines.length).fill(false);
   let count = 0;
-  for (let i = 0; i < lines.length && count < 200; i++) {
+  for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (!(l.textKey !== undefined ? flat(l.raw!) : `${l.label ?? ""} ${l.s}`).toLowerCase().includes(f)) continue;
-    count++;
+    if (++count > FIND_SHOWN) continue;
     let record = i;
     for (let j = i - 1, d = l.depth; j >= 0 && d > 0; j--) {
       if (lines[j].depth >= d) continue;

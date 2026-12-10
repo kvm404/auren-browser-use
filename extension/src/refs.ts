@@ -9,11 +9,13 @@ export interface Ref {
   loaderId: string;
   backendNodeId: number;
   role: string; // as the AX tree reports it: what an action re-checks
-  name: string; // as the snapshot shows it: the accessible name, or a nameless clickable's text
-  shown: string; // the role the snapshot shows (e.g. "clickable" for a generic with a click handler)
+  name: string; // as the snapshot shows it: the accessible name, or a nameless clickable's (draggable's, focusable's) text
+  shown: string; // the role the snapshot shows (e.g. "clickable" for a generic with a click handler, "scrollable")
 }
 
 export const MAX_REFS = 5000;
+/** Shown roles of elements with no role of their own, named by their text (a scroll container isn't: its text keeps changing). */
+export const TEXT_NAMED = new Set(["clickable", "draggable", "focusable"]);
 const maps = new Map<number, { byKey: Map<string, Ref>; byRef: Map<string, Ref> }>();
 let counters: Promise<Record<string, number>> | null = null; // one object for every tab, loaded once
 
@@ -30,6 +32,10 @@ export function joinText(parts: string[]): string {
 }
 
 export const lookup = (tab: number, ref: string): Ref | undefined => maps.get(tab)?.byRef.get(ref);
+
+/** The ref a snapshot gave this node, if any (it may be stale: callers compare the role). */
+export const refOf = (tab: number, frameId: string, loaderId: string, node: number): Ref | undefined =>
+  maps.get(tab)?.byKey.get(key(frameId, loaderId, node));
 
 /** A closed tab's refs. Its counter stays: tab ids aren't reused, and a ref is never minted twice anyway. */
 export const forget = (tab: number) => maps.delete(tab);

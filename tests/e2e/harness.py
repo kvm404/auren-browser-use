@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +47,19 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
             body = b"<!doctype html><title>Slow page</title><h1>Slow page</h1><button>Slow button</button>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:                 # the tab was closed first
+                pass
+            return
+        if self.path.startswith("/api"):            # JSON after ?ms= milliseconds: {"n": ?n=}
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            time.sleep(int(q.get("ms", ["0"])[0]) / 1000)
+            body = json.dumps({"n": int(q.get("n", ["0"])[0])}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:

@@ -1,0 +1,14 @@
+<!doctype html>
+<title>Re-render</title>
+<h1>Re-render</h1>
+<div id=one><button>Save</button></div>
+<div id=two><button>Twin</button><button>Twin</button></div>
+<script>
+  const log = [];
+  // what a framework does on a re-render: the same button, as a new node
+  function rerender() {
+    one.replaceChildren(Object.assign(document.createElement("button"), { textContent: "Save", onclick: () => log.push("save") }));
+    two.replaceChildren(...[1, 2].map((i) => Object.assign(document.createElement("button"), { textContent: "Twin", onclick: () => log.push("twin " + i) })));
+  }
+  rerender();
+</script>

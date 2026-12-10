@@ -4,6 +4,8 @@ export interface Policy {
   block: string[];
   upload_dirs: string[];
   idle_detach: number;
+  /** Draw the agent's cursor in pages it acts on (cursor.ts). */
+  cursor: boolean;
 }
 
 let policy: Policy | null = null;

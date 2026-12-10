@@ -40,9 +40,18 @@ pub enum Answer {
 }
 
 #[derive(Clone, ValueEnum)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Clone, ValueEnum)]
 pub enum Dir {
     Down,
     Up,
+    Left,
+    Right,
 }
 
 #[derive(Subcommand)]
@@ -94,9 +103,29 @@ pub enum Cmd {
     },
     /// Describe one element.
     Inspect { tab: u64, r#ref: String },
-    /// Click an element.
-    Click { tab: u64, r#ref: String, /// Wait for a download the click starts
-        #[arg(long)] download: bool },
+    /// Click an element, or a viewport point with --x and --y.
+    Click {
+        tab: u64,
+        #[arg(required_unless_present = "x")]
+        r#ref: Option<String>,
+        /// Viewport x in CSS pixels, instead of a ref
+        #[arg(long, requires = "y", conflicts_with = "ref", allow_negative_numbers = true)]
+        x: Option<f64>,
+        /// Viewport y in CSS pixels
+        #[arg(long, requires = "x", allow_negative_numbers = true)]
+        y: Option<f64>,
+        #[arg(long, value_enum, default_value = "left")]
+        button: Button,
+        /// Clicks in a row (2: double-click)
+        #[arg(long, default_value_t = 1)]
+        count: u8,
+        /// Click the ref by script even if something covers it
+        #[arg(long, conflicts_with = "x")]
+        force: bool,
+        /// Wait for a download the click starts
+        #[arg(long)]
+        download: bool,
+    },
     /// Type into a field.
     Type {
         tab: u64,
@@ -204,8 +233,26 @@ fn request(cmd: &Cmd) -> Result<(&'static str, Value), CallError> {
         }
         Cmd::Wait { tab, text, gone, seconds } => ("page.wait", json!({"tab": tab, "text": text, "gone": gone, "seconds": seconds})),
         Cmd::Inspect { tab, r#ref } => ("page.inspect", json!({"tab": tab, "ref": r#ref})),
-        Cmd::Click { tab, r#ref, download } => {
-            let mut p = json!({"tab": tab, "ref": r#ref});
+        Cmd::Click { tab, r#ref, x, y, button, count, force, download } => {
+            let mut p = match (r#ref, x, y) {
+                (Some(r), ..) => json!({"tab": tab, "ref": r}),
+                (None, Some(x), Some(y)) => json!({"tab": tab, "x": x, "y": y}),
+                _ => unreachable!("clap requires a ref or both of --x and --y"),
+            };
+            let button = match button {
+                Button::Left => "left",
+                Button::Right => "right",
+                Button::Middle => "middle",
+            };
+            if button != "left" {
+                p["button"] = json!(button);
+            }
+            if *count != 1 {
+                p["count"] = json!(count);
+            }
+            if *force {
+                p["force"] = json!(true);
+            }
             if *download {
                 p["expect_download"] = json!(true);
             }
@@ -222,7 +269,12 @@ fn request(cmd: &Cmd) -> Result<(&'static str, Value), CallError> {
             ("input.press", p)
         }
         Cmd::Scroll { tab, direction, r#ref } => {
-            let d = if matches!(direction, Dir::Up) { "up" } else { "down" };
+            let d = match direction {
+                Dir::Down => "down",
+                Dir::Up => "up",
+                Dir::Left => "left",
+                Dir::Right => "right",
+            };
             let mut p = json!({"tab": tab, "direction": d});
             if let Some(r) = r#ref {
                 p["ref"] = json!(r);
@@ -334,8 +386,10 @@ pub fn render(method: &str, result: &Value) -> String {
             if result["loading"] == true {
                 out.push("[the page is still loading: this may be part of it]".to_owned());
             }
-            if let Some(n) = result["found"].as_u64() {
-                out.push(format!("[found {n}]"));
+            match result["found"].as_u64() {
+                Some(n) if result["more"] == true => out.push(format!("[found {n}, showing the first 200: narrow find, or read a part with ref]")),
+                Some(n) => out.push(format!("[found {n}]")),
+                None => {}
             }
             out.push(s.to_owned());
             if result["truncated"] == true {
@@ -380,6 +434,13 @@ mod tests {
     fn observation_text_wins() {
         let r = json!({"check": "differs", "value": "old", "delivered": false, "observation": {"kind": "diff", "revision": 3, "settled": true, "text": "@@ x"}});
         assert_eq!(render("input.type", &r), "check: differs\nvalue: old\ndelivered: false\nobservation: diff, revision 3, settled true\n@@ x");
+    }
+
+    #[test]
+    fn find_says_when_matches_were_left_out() {
+        let r = |found: u64, more: bool| json!({"snapshot": "- text: \"x\"", "found": found, "more": more});
+        assert_eq!(render("page.snapshot", &r(3, false)), "[found 3]\n- text: \"x\"");
+        assert!(render("page.snapshot", &r(1500, true)).starts_with("[found 1500, showing the first 200: "));
     }
 }
 

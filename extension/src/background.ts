@@ -10,6 +10,7 @@ import * as tabs from "./tabs";
 import { inTab } from "./queue";
 import * as page from "./page";
 import * as input from "./input";
+import * as el from "./element";
 
 const HOST = "dev.auren.abu";
 const ACTING = new Set(["tabs.open", "tabs.close", "page.navigate", "files.set", "dialog.answer"]);
@@ -21,7 +22,8 @@ type Handler = (p: Params, session: string) => Promise<unknown>;
 const onPage = (f: (tab: number, session: string, p: Params) => Promise<unknown>, acts = false): Handler =>
   (p, s) => {
     debug.enterTurn(s, p.tab);
-    return page.withPage(p.tab, s, () => f(p.tab, s, p), acts);
+    // an action without `expect` may follow its ref to the element a re-render put in its place (element.resolve)
+    return page.withPage(p.tab, s, () => el.retargeting(p.tab, acts && p.expect === undefined, p, () => f(p.tab, s, p)), acts);
   };
 
 const handlers: Record<string, Handler> = {
@@ -36,6 +38,7 @@ const handlers: Record<string, Handler> = {
       block: (p.block ?? []).map(String),
       upload_dirs: (p.upload_dirs ?? []).map(String),
       idle_detach: Number(p.idle_detach) || 30,
+      cursor: p.cursor !== false,
     } satisfies Policy);
     return {};
   },
@@ -91,10 +94,11 @@ const handlers: Record<string, Handler> = {
   "files.set": onPage(input.setFiles, true),
 };
 
-/** This build, as the manifest's version_name stamps it (see build.mjs). */
+declare const __ABU_BUILD__: string;
+/** This build, as build.mjs stamped it into the code. Not the manifest's version_name: a browser can run an older
+ * service worker under a newer manifest, and abu must then say the extension needs reloading. */
 function build() {
-  const m = chrome.runtime.getManifest();
-  return m.version_name ?? m.version;
+  return __ABU_BUILD__;
 }
 
 const HOST_ONLY = new Set(["identity.probe", "policy.set", "ping"]);

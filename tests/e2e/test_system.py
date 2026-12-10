@@ -221,5 +221,89 @@ class Mcp(unittest.TestCase):
             tool("close", tab=tab)
 
 
+class McpPoints(unittest.TestCase):
+    """Coordinates (on by default) and force over MCP: what a point hit, blocked frames, covered refs."""
+
+    def test_points_and_force(self):
+        # One process for every frame, so the blocked frame is one abu could act in but for the site lists.
+        with Browser(config='block = ["blocked.localhost"]\n', args=("--disable-site-isolation-trials",)) as b:
+            p = subprocess.Popen([str(ABU), "-s", "points", "mcp"], env=b.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+            self.addCleanup(p.stdout.close)
+            self.addCleanup(p.wait, 10)
+            self.addCleanup(p.stdin.close)
+
+            def call(name, **args):
+                p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n")
+                p.stdin.flush()
+                r = json.loads(p.stdout.readline())
+                self.assertNotIn("error", r, r)
+                return r["result"]
+
+            def ok(name, **args):
+                r = call(name, **args)
+                self.assertFalse(r.get("isError"), r)
+                return r["content"][0]["text"]
+
+            def err(name, **args):
+                r = call(name, **args)
+                self.assertTrue(r.get("isError"), r)
+                return r["content"][0]["text"]
+
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "tools/list"}) + "\n")
+            p.stdin.flush()
+            tools = {t["name"]: t["inputSchema"]["properties"] for t in json.loads(p.stdout.readline())["result"]["tools"]}
+            self.assertTrue({"x", "y"} <= tools["click"].keys() and {"x", "y"} <= tools["hover"].keys() and "force" in tools["click"])
+            self.assertNotIn("strategy", tools["click"])
+
+            tab = int(re.search(r'"tab": (\d+)', ok("open", url=b.url("points.html"))).group(1))
+            snap = until(lambda: "Point me" in (t := ok("snapshot", tab=tab)) and t)
+            point_ref = ref(snap, "button", "Point me")
+
+            # A point click reports what it landed on, with the ref the snapshot gave it.
+            t = ok("click", tab=tab, x=80, y=40)
+            self.assertIn("delivered: true", t)
+            hit = json.loads(re.search(r"^hit: (.*)$", t, re.M).group(1))
+            self.assertEqual(hit, {"role": "button", "name": "Point me", "ref": point_ref})
+            self.assertIn('button "Pointed"', t)
+            # A canvas: the click reaches it at that very point (it has a click handler, so the snapshot made it a
+            # clickable with a ref, and the hit names it so).
+            t = ok("click", tab=tab, x=450, y=30)
+            hit = json.loads(re.search(r"^hit: (.*)$", t, re.M).group(1))
+            canvas_ref = re.search(r"- clickable \[ref=(e\d+)\]", snap).group(1)
+            self.assertEqual(hit, {"role": "clickable", "name": "", "ref": canvas_ref})
+            self.assertIn("Canvas at 50,10", ok("snapshot", tab=tab, interactive=False))
+
+            # Into a frame the site lists block: refused before anything is sent.
+            until(lambda: "[blocked]" in ok("snapshot", tab=tab, interactive=False))
+            for tool, args in (("click", {}), ("hover", {}), ("scroll", {"direction": "down"})):
+                t = err(tool, tab=tab, x=170, y=275, **args)
+                self.assertRegex(t, r"^blocked_site: .*\(applied: no\)", tool)
+
+            # Hover and scroll at a point.
+            t = ok("hover", tab=tab, x=450, y=220)
+            self.assertIn("Hovered box", ok("snapshot", tab=tab, interactive=False))
+            self.assertIn('"role":', re.search(r"^hit: (.*)$", t, re.M).group(1))
+            t = ok("scroll", tab=tab, direction="down", x=600, y=300)
+            self.assertIn("moved: true", t)
+            ok("scroll", tab=tab, direction="up", amount=5)
+
+            # A covered ref: the normal click says not_hit and what covers it; force clicks it anyway.
+            snap = ok("snapshot", tab=tab)
+            glass = ref(snap, "button", "Under glass")
+            t = err("click", tab=tab, ref=glass)
+            self.assertTrue(t.startswith("not_hit: ") and "(applied: no)" in t, t)
+            self.assertIn('"covered_by"', t)
+            self.assertIn("Under glass", ok("snapshot", tab=tab))
+            self.assertIn("bad_request", err("click", tab=tab, ref=glass, force=True, button="right"))
+            t = ok("click", tab=tab, ref=glass, force=True)
+            self.assertIn("forced: true", t)
+            self.assertIn("covered_by: ", t)
+            self.assertIn('button "Glass clicked"', t)
+            # force never applies to a point
+            self.assertIn("bad_request", err("click", tab=tab, x=80, y=40, force=True))
+            ok("close", tab=tab)
+
+
 if __name__ == "__main__":
     unittest.main()

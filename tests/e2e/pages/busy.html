@@ -1,0 +1,29 @@
+<!doctype html>
+<title>Busy</title>
+<h1>Busy</h1>
+<button onclick="load('out', 600, 42)">Load items</button>
+<p id=out></p>
+<label>Search <input id=q onkeydown="if (event.key === 'Enter') load('hits', 400, 7)"></label>
+<p id=hits></p>
+<button onclick="chain()">Load in two steps</button>
+<p id=steps></p>
+<button onclick="load('long', 5000, 1)">Long poll</button>
+<p id=long></p>
+<script>
+  // what a page does when it fetches on a click: says it's busy, then shows what came back
+  async function load(id, ms, n) {
+    const out = document.getElementById(id);
+    out.setAttribute('aria-busy', 'true');
+    out.textContent = 'Loading...';
+    const j = await (await fetch(`/api?ms=${ms}&n=${n}`)).json();
+    out.textContent = `Loaded ${j.n} items`;
+    out.removeAttribute('aria-busy');
+  }
+  async function chain() {
+    steps.textContent = 'Step 1...';
+    await (await fetch('/api?ms=300&n=1')).json();
+    steps.textContent = 'Step 2...';
+    const j = await (await fetch('/api?ms=300&n=2')).json();
+    steps.textContent = `Done in ${j.n} steps`;
+  }
+</script>

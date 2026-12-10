@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cursor</title>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #fafaf7; color: #1c1c1c; }
+  body.dark { background: #15161a; color: #e6e6e6; }
+  main { padding: 24px 40px; }
+  #big { display: block; width: 320px; height: 160px; font: inherit; font-size: 20px; border: 1px solid #bbb; border-radius: 10px; background: #fff; color: inherit; }
+  .dark #big { background: #24262c; border-color: #44464d; }
+  input { font: inherit; padding: 8px 10px; width: 280px; }
+  .dark input { background: #24262c; color: inherit; border: 1px solid #44464d; }
+  .spacer { height: 1600px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cursor</h1>
+  <button id="big" onclick="n.textContent = +n.textContent + 1">Press here</button>
+  <p>Clicks: <span id="n">0</span></p>
+  <p><label>Note <input id="note"></label></p>
+  <button id="open" onclick="dlg.showModal()">Open dialog</button>
+  <dialog id="dlg"><p>A modal dialog.</p><button onclick="dlg.close()">Close</button></dialog>
+  <div class="spacer"></div>
+</main>
+<script>if (location.search.includes("dark")) document.body.className = "dark";</script>
+</body>
+</html>
