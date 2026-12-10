@@ -17,7 +17,7 @@ class Refs(unittest.TestCase):
         cls.b.__exit__(None, None, None)
 
     def open(self, page: str, **snap) -> tuple[int, dict]:
-        tab = self.c.call("tabs.open", url=self.b.url(page))["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url(page), new_tab=True)["tab"]
         self.addCleanup(lambda: self.c.call("tabs.close", tab=tab))
         return tab, self.c.call("page.snapshot", tab=tab, **snap)
 

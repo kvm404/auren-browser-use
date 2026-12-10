@@ -203,7 +203,7 @@ export function click(tab: number, session: string, p: P) {
       });
     }
     const pt = p.strategy === "script" || force ? null : at ?? (await el.aim(tab, t));
-    if (pt) cursor.show(tab, session, { kind: "click", x: pt.x, y: pt.y, button: opts.button, count: opts.count });
+    if (pt) cursor.show(tab, { kind: "click", x: pt.x, y: pt.y, button: opts.button, count: opts.count });
     const page = (await chrome.tabs.get(tab)).url ?? "";
     const w = await watch(tab);
     const downloads = p.expect_download ? armDownloads() : null;
@@ -464,7 +464,7 @@ export function type(tab: number, session: string, p: P) {
     if (!prep.kind) fail("bad_request", "that element isn't a text field");
     let secret = prep.password; // a password at any point: its value never leaves
     const pt = await el.aim(tab, t).catch((e) => (e instanceof AbuError && e.code === "not_hit" ? null : Promise.reject(e)));
-    if (pt) cursor.show(tab, session, { kind: "type", x: pt.x, y: pt.y });
+    if (pt) cursor.show(tab, { kind: "type", x: pt.x, y: pt.y });
     const w = await watch(tab);
     const unchecked = () => finish(tab, session, w, { check: "unchecked" });
     let armed: el.Armed | null = null;
@@ -574,7 +574,7 @@ export function drag(tab: number, session: string, p: P) {
     if (!dst) await el.frameAt(tab, fs, to.x, to.y);
     const from = await el.aim(tab, src);
     if (dst) to = await el.visiblePoint(tab, dst);
-    cursor.show(tab, session, { kind: "drag", x: from.x, y: from.y, to_x: to.x, to_y: to.y });
+    cursor.show(tab, { kind: "drag", x: from.x, y: from.y, to_x: to.x, to_y: to.y });
     const w = await watch(tab);
     let armed: el.Armed | null = null;
     let data: unknown = null;
@@ -673,7 +673,7 @@ export function scroll(tab: number, session: string, p: P) {
       }`);
     }
     const before = await offsets();
-    cursor.show(tab, session, { kind: "scroll", x, y, dir: p.direction });
+    cursor.show(tab, { kind: "scroll", x, y, dir: p.direction });
     const w = await watch(tab);
     let armed: el.Armed | null = null;
     let hit: el.Hit | null = null;
@@ -764,7 +764,7 @@ export function hover(tab: number, session: string, p: P) {
     const t = pointed ? pointed.t : await el.resolve(tab, p.ref, fs);
     await el.checkExpect(tab, p.expect, at ? null : t, fs);
     const { x, y } = at ?? (await el.aim(tab, t));
-    cursor.show(tab, session, { kind: "hover", x, y });
+    cursor.show(tab, { kind: "hover", x, y });
     const w = await watch(tab);
     let armed: el.Armed | null = null;
     try {

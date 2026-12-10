@@ -42,6 +42,12 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/to-landed"):      # 302 to blank.html?landed, like localhost:3000 → /login
+            self.send_response(302)
+            self.send_header("Location", "/blank.html?landed")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.startswith("/slow"):           # nothing at all for 2 s, then a page
             time.sleep(2)
             body = b"<!doctype html><title>Slow page</title><h1>Slow page</h1><button>Slow button</button>"

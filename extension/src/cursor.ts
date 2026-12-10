@@ -1,7 +1,8 @@
 /**
  * The agent's cursor (docs/architecture.md, Cursor): what a person watching the browser sees while an agent
  * acts. An arrow glides to each point abu sends input to, a ring marks a press (a diamond for the right button,
- * two rings for a double click), a drag grabs and lets go, a scroll pulses its way, and a tag shows the session.
+ * two rings for a double click), a drag grabs and lets go, and a scroll pulses its way. The arrow alone says an
+ * agent is at work: it carries no name.
  *
  * Drawing is fire-and-forget and never on the input's path: its commands go straight to chrome.debugger with a
  * short timeout of their own (cdp() would reset the attachment on a timeout) and every failure is dropped. It
@@ -63,8 +64,8 @@ function world(tab: number, fresh: boolean): Promise<number> {
 }
 
 /** Runs the painter in the cursor's world (a fresh one when the document changed); undefined if it couldn't. */
-async function paint(tab: number, what: Paint, from: { x: number; y: number } | null, label: string, ms = 1000): Promise<unknown> {
-  const expression = `globalThis.__abuCursorMark === ${JSON.stringify(MARK)} ? (${painter})(${JSON.stringify(what)}, ${JSON.stringify(from)}, ${JSON.stringify(label)}) : "elsewhere"`;
+async function paint(tab: number, what: Paint, from: { x: number; y: number } | null, ms = 1000): Promise<unknown> {
+  const expression = `globalThis.__abuCursorMark === ${JSON.stringify(MARK)} ? (${painter})(${JSON.stringify(what)}, ${JSON.stringify(from)}) : "elsewhere"`;
   for (const fresh of [false, true]) {
     try {
       const contextId = await world(tab, fresh);
@@ -78,23 +79,21 @@ async function paint(tab: number, what: Paint, from: { x: number; y: number } | 
   return undefined;
 }
 
-const tag = (session: string) => (session.length > 24 ? session.slice(0, 23) + "…" : session);
-
 /** Shows `act` in the tab, if the cursor is on. Never waits, never throws. */
-export function show(tab: number, session: string, act: Act) {
+export function show(tab: number, act: Act) {
   if (!on(tab)) return;
   const from = last.get(tab) ?? null;
   last.set(tab, act.kind === "drag" ? { x: act.to_x, y: act.to_y } : { x: act.x, y: act.y });
-  void paint(tab, act, from, tag(session)).catch(() => {});
+  void paint(tab, act, from).catch(() => {});
 }
 
 /** Runs `capture` with the cursor out of the picture (at most 300 ms is spent hiding it; it shows again after). */
 export async function hiddenDuring<T>(tab: number, capture: () => Promise<T>): Promise<T> {
-  const hid = on(tab) && (await paint(tab, { kind: "hide" }, null, "", 300).catch(() => undefined)) === true;
+  const hid = on(tab) && (await paint(tab, { kind: "hide" }, null, 300).catch(() => undefined)) === true;
   try {
     return await capture();
   } finally {
-    if (hid) void paint(tab, { kind: "show" }, null, "").catch(() => {});
+    if (hid) void paint(tab, { kind: "show" }, null).catch(() => {});
   }
 }
 
@@ -107,8 +106,8 @@ export async function hiddenDuring<T>(tab: number, capture: () => Promise<T>): P
  * when everything has settled; the effects (rings, caret, chevrons) are Web Animations on elements of their own.
  * None of it changes an attribute the page could see.
  */
-function painter(a: Paint, from: { x: number; y: number } | null, label: string): unknown {
-  const INK = "#D97757"; // the cursor's colour (Claude orange)
+function painter(a: Paint, from: { x: number; y: number } | null): unknown {
+  const INK = "#4D62CC"; // the cursor's colour: Auren cobalt, the mascot's body blue turned toward indigo, away from link blue
   const HALO = "rgba(255,255,255,.92)";
   const SVG = "http://www.w3.org/2000/svg";
   const g = globalThis as any;
@@ -187,7 +186,7 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
     const root = host.attachShadow({ mode: "closed" });
     const stage = div(root, { inset: "0", overflow: "hidden", "pointer-events": "none" });
     const fx = div(stage, { inset: "0" });
-    // cur sits on the point (translate only, so the tag stays upright); tip turns, stretches, grows and blurs
+    // cur sits on the point (translate only, so the grab disc stays round); tip turns, stretches, grows and blurs
     // the arrow about the point; press is the click's squeeze, on top of whatever tip is doing
     const cur = div(stage, { "will-change": "transform, opacity", transform: "translate(-200px, -200px)", opacity: "0" });
     // the grab: a soft disc under the tip while a drag holds the button
@@ -202,16 +201,6 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
       "L6.59 13.09 C5.85 15.33 4.74 15.35 3.94 13.13 L-0.08 1.96 C-0.74 0.11 0.11 -0.74 1.96 -0.08 Z";
     shape(arrow, "path", { d: ARROW, fill: "#fff", stroke: "#fff", "stroke-width": "3", "stroke-linejoin": "round" });
     shape(arrow, "path", { d: ARROW, fill: INK });
-    const name = div(cur, {
-      left: "15px", top: "21px", display: "flex", "align-items": "center", gap: "5px", "white-space": "nowrap",
-      padding: "3px 7px 3px 6px", "border-radius": "3px 9px 9px 9px", background: INK, color: "#fff",
-      font: "600 11px/14px ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace",
-      "letter-spacing": ".01em", "box-shadow": `0 0 0 1px ${HALO}, 0 3px 10px rgba(0,0,0,.28)`, "-webkit-font-smoothing": "antialiased",
-    });
-    const dot = document.createElement("span");
-    css(dot, { width: "5px", height: "5px", "border-radius": "50%", background: "#fff", display: "block", flex: "none" });
-    const text = document.createElement("span");
-    name.append(dot, text);
     const reshow = () => {
       // last in the top layer: above a modal dialog or a fullscreen element that came after it
       try {
@@ -606,19 +595,15 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
       }
       request();
     };
-    return { host, stage, fx, cur, grab, press, name, dot, text, reshow, go, seq: 0 };
+    return { host, stage, fx, cur, grab, press, reshow, go, seq: 0 };
   }
 
   // --- the action ---
   s.reshow();
-  if (s.text.textContent !== label) s.text.textContent = label;
   const seq = ++s.seq;
   const end = a.kind === "drag" ? { x: a.to_x, y: a.to_y } : { x: a.x, y: a.y };
   // new here: in from where the last page left it, or from up and to the left
   const start = from ?? { x: a.x - 70, y: a.y - 56 };
-  // the tag stays on screen: to the left near the right edge, above near the bottom
-  const w = s.name.offsetWidth || 120;
-  css(s.name, { left: end.x + 15 + w > innerWidth - 4 ? `${-w - 8}px` : "15px", top: end.y + 44 > innerHeight ? "-30px" : "21px" });
 
   const once = (e: HTMLElement | SVGElement, k: Keyframe[], o: KeyframeAnimationOptions) => {
     const an = e.animate(k, { fill: "both", ...o });
@@ -635,14 +620,10 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
     once(r, [{ opacity: 0, transform: `scale(.2)${turn}` }, { opacity: 1, transform: `scale(.34)${turn}`, offset: 0.06 },
       { opacity: 0, transform: `scale(1.3)${turn}` }], { duration: 560, delay: at, easing: "cubic-bezier(.2,.7,.3,1)" });
   };
-  const pulse = () =>
-    s.dot.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.7)", opacity: 0.55 }, { transform: "scale(1)", opacity: 1 }],
-      { duration: 420, easing: "ease-in-out" });
 
   // each effect runs when the cursor gets to the point (or at once, if the next action comes first)
   if (a.kind === "click") {
     s.go(end, () => {
-      pulse();
       const n = Math.max(1, Math.min(3, a.count ?? 1));
       for (let i = 0; i < n; i++) {
         press(i * 120);
@@ -652,7 +633,6 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
     }, start);
   } else if (a.kind === "hover") {
     s.go(end, () => {
-      pulse();
       const h = div(s.fx, { left: `${a.x}px`, top: `${a.y}px`, width: "44px", height: "44px", margin: "-22px 0 0 -22px", "border-radius": "50%",
         background: INK, opacity: "0" });
       once(h, [{ opacity: 0, transform: "scale(.3)" }, { opacity: 0.22, transform: "scale(.7)", offset: 0.3 }, { opacity: 0, transform: "scale(1.15)" }],
@@ -660,7 +640,6 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
     }, start);
   } else if (a.kind === "type") {
     s.go(end, () => {
-      pulse();
       press(0);
       ring(a.x, a.y, 0);
       // a caret beside the tip, blinking: keys are going in
@@ -680,7 +659,6 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
       s.grab.animate([{ opacity: 0.3, transform: "scale(1)" }, { opacity: 0, transform: "scale(.3)" }], { duration: 160, easing: "ease-in" });
     };
     s.go({ x: a.x, y: a.y }, () => {
-      pulse();
       hold();
       setTimeout(() => {
         if (s.seq !== seq) return letGo(); // the next action came first
@@ -692,7 +670,6 @@ function painter(a: Paint, from: { x: number; y: number } | null, label: string)
     }, start);
   } else if (a.kind === "scroll") {
     s.go(end, () => {
-      pulse();
       // two chevrons running the way the page goes
       const fwd = a.dir === "down" || a.dir === "right", side = a.dir === "left" || a.dir === "right";
       for (let i = 0; i < 2; i++) {

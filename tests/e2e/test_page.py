@@ -48,7 +48,7 @@ class Page(unittest.TestCase):
 
     def open(self, page: str) -> tuple[int, dict]:
         """A fresh background tab on a test page, and its first snapshot."""
-        tab = self.c.call("tabs.open", url=self.b.url(page))["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url(page), new_tab=True)["tab"]
         self.event("page.loaded", tab)
         self.addCleanup(self.close_if_ours, tab)
         return tab, self.c.call("page.snapshot", tab=tab)
@@ -605,7 +605,7 @@ class BlockedDocuments(unittest.TestCase):
     def test_about_blank_popup_with_blocked_origin(self):
         # The opener moves itself to the blocked host, then fills an about:blank popup through the DOM: the popup's
         # URL is about:blank, its origin the blocked site's.
-        opener = self.c.call("tabs.open", url=self.b.url("popup.html"))["tab"]
+        opener = self.c.call("tabs.open", url=self.b.url("popup.html"), new_tab=True)["tab"]
         self.addCleanup(self.close_if_ours, opener)
         end = time.monotonic() + 10
         while not (pops := [t["tab"] for t in self.c.call("tabs.list")["tabs"] if t["title"] == "Popup"]):
@@ -626,7 +626,7 @@ class BlockedDocuments(unittest.TestCase):
     def test_frame_moving_to_a_blocked_site_mid_read(self):
         # The frame goes back and forth between an allowed and a blocked site while the page is read: a read whose
         # frame got another document is thrown away, never returned under the old document's verdict.
-        tab = self.c.call("tabs.open", url=self.b.url("flipper.html"))["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url("flipper.html"), new_tab=True)["tab"]
         self.event("page.loaded", tab)
         self.addCleanup(self.close_if_ours, tab)
         self.c.call("tabs.activate", tab=tab)               # a background tab's timers run once a second: keep it flipping

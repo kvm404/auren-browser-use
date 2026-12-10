@@ -105,16 +105,31 @@ not wipe a Cancel the user pressed a moment before it, when the client hasn't ye
 - `held`: `null`, or `{session, how: "opened" | "claimed"}`. `opened`: made by `tabs.open`. `claimed`: taken
   with `tabs.claim`, or opened by a page in a tab the session holds (`tab.opened`).
 
-**`tabs.open`** `{url, active?: false}` → `{tab, url, title, focus_may_move, loading?, net_error?, untrusted: true}`. Opens
+**`tabs.open`** `{url, active?: false, group?, new_tab?: false}` → `{tab, url, title, group, focus_may_move, reused?,
+loading?, net_error?, untrusted: true}`. First looks for a tab already showing the URL (ignoring the `#fragment`
+and a trailing `/` on the path; scheme and host case-insensitive): one this session holds is returned as it is
+(`reused: "held"`; a tab the session opened also matches the URL it was opened with, so a redirect still
+matches), one nobody holds is claimed (`reused: "claimed"`, as `tabs.claim`), one another session holds is
+skipped, and so is one this session released or the user took back from it (an explicit `tabs.claim` still can).
+Among several, one the session holds wins, then the active tab, then the most recently used. A reused tab isn't
+reloaded unless it shows Chrome's error page or Chrome discarded it; either way the call waits for its load like a
+new tab. `active: true` selects it. `new_tab: true` skips the search. Otherwise opens a new tab
 in the background of the last-focused normal window (or a new unfocused normal window when there's none). Held
 as `opened`. Returns once the page has loaded, or after 10 s with `loading: true`. `net_error` (from
 `webNavigation.onErrorOccurred`, e.g. `"net::ERR_CONNECTION_REFUSED"`, `"net::ERR_NAME_NOT_RESOLVED"`): the page
 didn't load and the tab shows Chrome's error page; it is still held, and `page.navigate` can take it elsewhere.
 No HTTP status here: opening doesn't attach the debugger (the next `page.navigate` reports one).
+`group` (string): the title of the Chrome tab group the tab goes in (trimmed, at most 30 characters); without
+it, the session name without its random suffix (`claude-code-3f9a1c07` → `claude-code`). A group with that title
+already in the window is joined; otherwise one is made. The result's `group` is
+`{title, color}`, or `null` when the tab couldn't be grouped (a non-normal window, or Chrome kept refusing
+edits for about a second). Grouping never fails the request.
 
-**`tabs.claim`** `{tab}` → `{tab, url, title, untrusted: true}`. The user's tab (any window type, app windows
-included) becomes the session's to work in. It stays the user's: never closed. `held_by_other` if another
-session holds it; a no-op if this session already does.
+**`tabs.claim`** `{tab, group?}` → `{tab, url, title, group, untrusted: true}`. The user's tab (any window type, app
+windows included) becomes the session's to work in. It stays the user's: never closed. It moves into the
+session's tab group (`group` as in `tabs.open`), out of any group the user made; in an app or popup window it
+can't be grouped (`group: null`), and neither can a pinned tab (grouping would unpin it). `held_by_other` if another session holds it; if this session already does, it
+stays where it is unless `group` names another group, which it then moves to.
 
 **`tabs.release`** `{tab}` → `{}`. Drops the hold. A released opened tab is the user's from then on.
 
@@ -357,6 +372,7 @@ warning or a save dialog waiting for the user); `input.click`'s `download` gets 
 | `page.loaded` | `{tab, url, title}`: the top frame finished loading |
 | `tab.opened` | `{tab, opener, url}`: a page in a held tab opened this one; now held as `claimed`: usable, never closed ([decision 0010](decisions/0010-page-opened-tabs-are-claimed.md)) |
 | `tab.closed` | `{tab}` |
+| `tab.released` | `{tab, by: "user"}`: the user took the tab back from the extension's popup; the session no longer holds it |
 | `dialog.opened` | `{tab, dialog, type: "alert" \| "confirm" \| "prompt" \| "beforeunload", message, default}` |
 | `filechooser.opened` | `{tab, chooser, multiple}`: answer with `files.set {chooser}` (only while attached) |
 | `debugger.detached` | `{tab, reason: "canceled_by_user"}`: the user cancelled debugging (other detaches are re-made, or come with `tab.closed`) |
@@ -375,7 +391,9 @@ if it is a `download.*` event, and dropped otherwise. Methods only on this hop (
 `unknown_method`):
 
 - `identity.probe {nonce}` → `{version, email}`: writes the nonce to `chrome.storage.local`.
-- `policy.set {allow, block, upload_dirs, idle_detach, cursor}` → `{}`: sent after identity, before any client
-  request is forwarded.
+- `policy.set {allow, block, upload_dirs, idle_detach, cursor, about}` → `{}`: sent after identity, before any client
+  request is forwarded. `about` is `{abu, build, browser, profile}`: the abu version, the extension build it
+  ships (the popup asks for a reload when the running build differs), and the browser and profile names. Only
+  the popup reads it.
 - `ping` → `{}`: the host's 20 s heartbeat, which keeps the service worker from going idle. Doesn't count as
   page work.

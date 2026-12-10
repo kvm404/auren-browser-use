@@ -23,7 +23,7 @@ class Bench(unittest.TestCase):
         cls.b.__exit__(None, None, None)
 
     def open(self, page: str, **snap) -> tuple[int, dict]:
-        tab = self.c.call("tabs.open", url=self.b.url(page))["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url(page), new_tab=True)["tab"]
         self.addCleanup(lambda: self.c.call("tabs.close", tab=tab))
         return tab, self.c.call("page.snapshot", tab=tab, **snap)
 
@@ -57,7 +57,7 @@ class Bench(unittest.TestCase):
         shot = self.c.call("page.screenshot", tab=tab, labels=True)
         self.assertGreater(shot["labeled"], 10)
         self.assertNotIn("note", shot)
-        tab2 = self.c.call("tabs.open", url=self.b.url("blank.html"))["tab"]
+        tab2 = self.c.call("tabs.open", url=self.b.url("blank.html"), new_tab=True)["tab"]
         self.addCleanup(lambda: self.c.call("tabs.close", tab=tab2))
         shot = self.c.call("page.screenshot", tab=tab2, labels=True)          # no snapshot of it yet
         self.assertEqual(shot["labeled"], 0)
@@ -65,7 +65,7 @@ class Bench(unittest.TestCase):
 
     def test_downloads_are_only_the_agents(self):
         # The user's own: it starts while abu holds no tab.
-        mine = self.c.call("tabs.open", url=self.b.url("blank.html"))["tab"]
+        mine = self.c.call("tabs.open", url=self.b.url("blank.html"), new_tab=True)["tab"]
         self.c.call("page.eval", tab=mine, expression="setTimeout(() => location.href = '/download?mine=user', 1000); 1")
         self.c.call("tabs.release", tab=mine)
         time.sleep(3)
@@ -167,7 +167,7 @@ class Bench(unittest.TestCase):
         self.assertEqual(self.log(tab)[-1], "canvas:true")
 
     def test_closed_tab_sends_no_detached_event(self):
-        tab = self.c.call("tabs.open", url=self.b.url("blank.html"))["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url("blank.html"), new_tab=True)["tab"]
         self.c.call("page.snapshot", tab=tab)
         self.c.call("tabs.close", tab=tab)
         end = time.monotonic() + 1.5

@@ -18,7 +18,7 @@ import zlib
 from harness import Browser
 
 SESSION = "cursor-agent-7"
-INK = (0xD9, 0x77, 0x57)
+INK = (0x4D, 0x62, 0xCC)                                    # the cursor's colour (cursor.ts)
 
 
 def ref(snapshot: str, role: str, name: str) -> str:
@@ -154,7 +154,7 @@ class Cursor(unittest.TestCase):
         cls.b.__exit__(None, None, None)
 
     def open(self, page: str = "cursor.html", active: bool = False) -> tuple[int, str]:
-        tab = self.c.call("tabs.open", url=self.b.url(page), active=active)["tab"]
+        tab = self.c.call("tabs.open", url=self.b.url(page), active=active, new_tab=True)["tab"]
         self.addCleanup(lambda: self.c.call("tabs.close", tab=tab))
         return tab, self.c.call("page.snapshot", tab=tab)["snapshot"]
 
@@ -189,7 +189,7 @@ class Cursor(unittest.TestCase):
         self.assertEqual(sorted(c.replace(' ', '') for c in changed), ['+-text:"1"', '--text:"0"'], obs["text"])
         self.assertNotIn(SESSION, obs["text"])
 
-        # points under the arrow and under its name tag still hit the button (it lets the pointer through)
+        # points under the arrow and just past it still hit the button (it lets the pointer through)
         x, y = self.centre(tab, "big")
         time.sleep(0.6)                                                                 # the glide is over
         for dx, dy in [(4, 9), (30, 28)]:

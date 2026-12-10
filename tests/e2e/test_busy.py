@@ -18,7 +18,7 @@ class Busy(unittest.TestCase):
         cls.b.__exit__(None, None, None)
 
     def setUp(self):
-        self.tab = self.c.call("tabs.open", url=self.b.url("busy.html"))["tab"]
+        self.tab = self.c.call("tabs.open", url=self.b.url("busy.html"), new_tab=True)["tab"]
         self.addCleanup(lambda: self.c.call("tabs.close", tab=self.tab))
         self.s = self.c.call("page.snapshot", tab=self.tab)["snapshot"]
 

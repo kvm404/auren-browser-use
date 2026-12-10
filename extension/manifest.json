@@ -5,6 +5,12 @@
   "version": "0.1.0",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvu6u8Rj1s6kTeCu+6iboBK83sSVK64qHc3HNoWfCf/wwwOFr1dOMwHc11Myvp5myikO6qr6FQxmfehMcAQY6EqPsSmPHxADH8tk8QigAvqkRYkgXPHIf5C2xXE/L3bVbHKT7BL4DLGjDq7vaPNfKXM3q8nM7r+v8QGf+RgbQ5YltA+C/sZQXOy8udARcbPbjFV/Fu3pXfj88547TPQ4QUpqP2uAF3Wu+XRCxdM2wv5VCHD+1HdGm1AD4l9Y+bUSJP4fhc8925shnpnlD2VFvBR2PvZ81RyYgIkEUBgDeKKivBU9d+2HdZNNKJoBdwGhyxpRTJSBy6CFSvsegrFuwMwIDAQAB",
-  "permissions": ["nativeMessaging", "storage", "tabs", "debugger", "webNavigation", "downloads", "alarms", "identity", "identity.email"],
+  "permissions": ["nativeMessaging", "storage", "tabs", "debugger", "webNavigation", "downloads", "alarms", "tabGroups", "identity", "identity.email", "favicon"],
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Auren Browser Use",
+    "default_icon": { "16": "icon-16.png", "32": "icon-32.png" }
+  },
   "background": { "service_worker": "background.js" }
 }

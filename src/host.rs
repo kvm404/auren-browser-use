@@ -387,7 +387,12 @@ pub fn run() -> Result<(), String> {
     let (profile, version, email) = probe(&browser, &mut stdin, &mut out, &mut next)?;
     let identity = Identity::new(&browser, &profile, &email);
     let policy = policy_of(&config);
-    call(&mut stdin, &mut out, &mut next, "policy.set", policy.clone())?;
+    // `about` is for the extension's popup only: whom it serves, and the build this abu ships (when the browser
+    // runs another one, the extension needs reloading).
+    let mut sent = policy.clone();
+    sent["about"] = json!({"abu": env!("CARGO_PKG_VERSION"), "build": crate::setup::extension_build(),
+        "browser": identity.browser_name, "profile": identity.profile_name});
+    call(&mut stdin, &mut out, &mut next, "policy.set", sent)?;
 
     let dir = socket_dir()?;
     let lock = lock(&dir.join(format!("{}.lock", identity.key)))?;

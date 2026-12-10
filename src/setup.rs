@@ -16,9 +16,16 @@ use std::time::{Duration, Instant};
 /// How long one status probe may wait on a host, per read or write: a hung host frees its slot after this.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
-const EXTENSION_FILES: [(&str, &[u8]); 2] = [
+const EXTENSION_FILES: [(&str, &[u8]); 9] = [
     ("manifest.json", include_bytes!("../extension/dist/manifest.json")),
     ("background.js", include_bytes!("../extension/dist/background.js")),
+    ("popup.html", include_bytes!("../extension/dist/popup.html")),
+    ("popup.css", include_bytes!("../extension/dist/popup.css")),
+    ("popup.js", include_bytes!("../extension/dist/popup.js")),
+    ("icon-16.png", include_bytes!("../extension/dist/icon-16.png")),
+    ("icon-32.png", include_bytes!("../extension/dist/icon-32.png")),
+    ("icon-48.png", include_bytes!("../extension/dist/icon-48.png")),
+    ("icon-128.png", include_bytes!("../extension/dist/icon-128.png")),
 ];
 
 /// What a browser's native messaging manifest for abu says.
