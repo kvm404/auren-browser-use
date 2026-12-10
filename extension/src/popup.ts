@@ -85,22 +85,12 @@ function sessionName(name: string): HTMLElement {
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-const isDownloads = (dirs: string[]) => dirs.length === 1 && /(^~|\/)\/?Downloads\/?$/.test(dirs[0]);
-const isAnywhere = (dirs: string[]) => dirs.length === 1 && dirs[0] === "/";
-
-function uploads(dirs: string[]): string {
-  if (dirs.length === 0) return "Off";
-  if (isAnywhere(dirs)) return "Any file you can read";
-  if (isDownloads(dirs)) return "Downloads folder";
-  return plural(dirs.length, "folder");
-}
-
-/** The same rule as a clause for the one-line summary. */
-function uploadsShort(dirs: string[]): string {
-  if (dirs.length === 0) return "no uploads";
-  if (isAnywhere(dirs)) return "uploads from anywhere";
-  if (isDownloads(dirs)) return "uploads from Downloads";
-  return `uploads from ${plural(dirs.length, "folder")}`;
+function uploads(dirs: string[], short = false): string {
+  if (dirs.length === 0) return short ? "no uploads" : "Off";
+  if (dirs.length === 1 && dirs[0] === "/") return short ? "uploads from anywhere" : "Any file you can read";
+  if (dirs.length === 1 && /(^~|\/)\/?Downloads\/?$/.test(dirs[0])) return short ? "uploads from Downloads" : "Downloads folder";
+  const count = plural(dirs.length, "folder");
+  return short ? `uploads from ${count}` : count;
 }
 
 function sites(p: Policy): string {
@@ -170,7 +160,7 @@ function rules(p: Policy): HTMLElement {
   const lists = (label: string, hosts: string[]) =>
     hosts.length ? h("div", { class: "hosts" }, h("span", { class: "soft small" }, label), ...hosts.map((x) => h("code", {}, x))) : null;
   const details = h("details", { class: "rules", open: rulesOpen },
-    h("summary", {}, h("span", { class: "label" }, "Rules"), h("span", { class: "sum" }, `${sites(p)} · ${uploadsShort(p.upload_dirs)}`)),
+    h("summary", {}, h("span", { class: "label" }, "Rules"), h("span", { class: "sum" }, `${sites(p)} · ${uploads(p.upload_dirs, true)}`)),
     h("dl", {},
       h("dt", {}, "Sites"), h("dd", {}, sites(p)),
       h("dt", {}, "Uploads"), h("dd", {}, uploads(p.upload_dirs)),
