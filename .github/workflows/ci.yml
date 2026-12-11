@@ -85,9 +85,12 @@ jobs:
       # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs.
       - name: Allow Chromium's sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # test_groups and test_popup drive the extension from Node scripts that need Node 22+ (lts/* above).
       - name: Run the headless e2e tests
         working-directory: tests/e2e
         run: >
           python3 -m unittest -v
           test_bench test_page test_tabs test_client
+          test_agent_fixes test_busy test_cursor test_dialog test_groups test_popup test_refs
           test_system.Safety test_system.Debugger test_system.Focus test_system.Cli test_system.Mcp
+          test_system.McpPoints
