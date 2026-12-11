@@ -1,0 +1,6 @@
+<!doctype html>
+<title>Trap inside</title>
+<script>
+  addEventListener('mousedown', () => parent.postMessage('pressed', '*'));
+  parent.postMessage('ready', '*');
+</script>

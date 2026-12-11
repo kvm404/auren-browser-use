@@ -122,12 +122,16 @@ function clickOptions(p: P) {
   return { button, bit, count, modifiers: modifierBits(p.modifiers) };
 }
 
-/** A real click at (x, y) (the watch is armed by the caller). A pressed button is always let go. */
-async function pressAt(tab: number, x: number, y: number, o: ReturnType<typeof clickOptions>): Promise<"dialog" | "done"> {
+/**
+ * A real click at (x, y) (the watch is armed by the caller). A pressed button is always let go. `check` runs with
+ * the pointer there, before each press, and stops the click by throwing.
+ */
+async function pressAt(tab: number, x: number, y: number, o: ReturnType<typeof clickOptions>, check?: () => Promise<unknown>): Promise<"dialog" | "done"> {
   let down: object | null = null;
   try {
     if (!(await dispatch(tab, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers: o.modifiers }))) return "dialog";
     for (let c = 1; c <= o.count; c++) {
+      await check?.();
       const ev = { x, y, button: o.button, clickCount: c, modifiers: o.modifiers };
       down = ev;
       if (!(await dispatch(tab, "Input.dispatchMouseEvent", { ...ev, type: "mousePressed", buttons: o.bit }))) return "dialog";
@@ -242,8 +246,12 @@ export function click(tab: number, session: string, p: P) {
         if (!(await el.callOn(tab, t, `function() { if (!${armed.holds}) return false; this.click(); return true; }`))) changedBefore(p.expect !== undefined);
       } else {
         sent();
-        const press = async (at: { x: number; y: number }) =>
-          (await pressAt(tab, at.x, at.y, opts)) === "done" ? await pressed(armed!, p.expect !== undefined) : true;
+        // A point click judges the frame under the point again before the button goes down: the move there can bring
+        // a blocked frame up under it. The page has seen the move, so this never says `applied: "no"`.
+        const recheck = at ? async () => el.frameAt(tab, await el.frames(tab), at.x, at.y)
+          .catch((e: AbuError) => Promise.reject(new AbuError(e.code, e.message, "unknown", e.data))) : undefined;
+        const press = async (to: { x: number; y: number }) =>
+          (await pressAt(tab, to.x, to.y, opts, recheck)) === "done" ? await pressed(armed!, p.expect !== undefined) : true;
         delivered = await press(pt).catch(async (e) => {
           // The element moved from under the press, as it does when the browser's "started debugging" bar appears just
           // after abu attaches. Once more, but only if nothing at all reached it: it may act on pointerdown alone.

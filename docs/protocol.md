@@ -279,7 +279,9 @@ page, else `"unknown"` (with every candidate in `candidates`). `download` is `nu
 `{tab, x, y}` (viewport CSS px, instead of `ref`) clicks a point: the frame there must be one the site lists allow
 (`blocked_site`, `unsupported_page` otherwise, nothing sent), and `hit` reports what the point landed on,
 `{role, name, ref?}` (the nearest element a snapshot would name; `ref` when the last snapshot gave it one) so a
-caller can see a miss. Offered over MCP unless config.toml says `mcp_coordinates = false`.
+caller can see a miss. The frame there is checked again with the pointer on the point, before each press: when the
+move brought a frame up that isn't allowed, nothing is pressed (the same errors, `applied: "unknown"`: the page saw
+the move). Offered over MCP unless config.toml says `mcp_coordinates = false`.
 `force: true` clicks the ref'd element by script (`element.click()`, no pointer) even when something covers it
 or it isn't visible: the site lists, the ref's stale check and the guards still hold. The result has
 `forced: true` and `covered_by` when abu could name what a real click would have hit. It needs a ref and a

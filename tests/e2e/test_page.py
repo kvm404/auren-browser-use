@@ -631,6 +631,19 @@ class BlockedDocuments(unittest.TestCase):
         self.assertNotIn("http_status", r)                  # read by a script in the document: not in this one
         self.assertEqual(r["observation"]["kind"], "none")
 
+    def test_a_point_click_stops_when_a_blocked_frame_comes_up_under_the_pointer(self):
+        tab = self.c.call("tabs.open", url=self.b.url("trap.html"), new_tab=True)["tab"]
+        self.addCleanup(self.close_if_ours, tab)
+        got = lambda: self.c.call("page.eval", tab=tab, expression="got")["value"]
+        end = time.monotonic() + 10
+        while got() != ["ready"]:
+            self.assertLess(time.monotonic(), end, "the frame never loaded")
+            time.sleep(0.1)
+        e = self.fails("blocked_site", "input.click", tab=tab, x=80, y=40)
+        self.assertEqual(e.applied, "unknown")              # the page saw the move
+        time.sleep(0.3)
+        self.assertEqual(got(), ["ready"], "pressed inside the blocked frame")
+
     def test_frame_moving_to_a_blocked_site_mid_read(self):
         # The frame goes back and forth between an allowed and a blocked site while the page is read: a read whose
         # frame got another document is thrown away, never returned under the old document's verdict.
