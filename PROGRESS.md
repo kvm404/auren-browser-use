@@ -330,6 +330,16 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
 - A page that cancels a submit, sends by script, clears a required field and calls `checkValidity()` can still be
   reported with `invalid`.
 
+### Chat apps (2026-12-11, found in Auren on WhatsApp Web)
+- A `tabindex=0` wrapper around the chat list was shown as one `focusable`: no row had a ref, and a click on a chat
+  name pressed the middle of the list. A tab stop with no role of its own that holds rows or something clickable
+  is no longer a control (`chatlist.html` has the structure).
+- Known limits: such a wrapper has no ref any more, so `input.press` can't name it (click inside it, then press
+  without `ref`); one with a `cursor: pointer` or `onclick` of its own is still one `clickable`; rows with only an
+  `addEventListener` handler and a default cursor get no ref. A row whose own text changes on `mousedown` (an
+  unread count clearing) stops the rest of the click: `stale_ref` or `expect_failed` with `applied: "unknown"`,
+  though the page may have acted on the press.
+
 ## Next step
 
 Phase 1 complete: see HANDOFF.md. Phase 2 (moving Auren to abu) waits on the owner.

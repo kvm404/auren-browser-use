@@ -34,6 +34,8 @@ const CONTAINER = new Set(["region", "group", "dialog", "alertdialog", "table", 
   "article", "tabpanel", "navigation", "main", "complementary", "search", "figure"]);
 // What a found line shows around it: the record it is part of.
 const RECORD = new Set(["row", "listitem", "article", "treeitem", "option"]);
+// A tab stop around these (or around anything clickable) is there for the keyboard: it isn't one control.
+const RECORDS = new Set([...RECORD, "grid", "treegrid", "tree"]);
 // Structure without meaning of its own: its children are shown in its place.
 const FLAT = new Set(["generic", "none", "presentation", "paragraph", "RootWebArea", "LayoutTable", "LayoutTableRow",
   "LayoutTableCell", "LabelText", "strong", "emphasis", "code", "time", "mark", "subscript", "superscript", "Abbr", "Ruby"]);
@@ -148,17 +150,23 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
     const nodes = trees.get(f.id) ?? [];
     const byId = new Map<string, any>(nodes.map((n) => [n.nodeId, n]));
     let count = 0;
-    const interactiveBelow = new Map<string, boolean>();
-    const hasInteractive = (n: any): boolean => {
-      if (!interactiveBelow.has(n.nodeId)) {
-        interactiveBelow.set(n.nodeId, false);
-        interactiveBelow.set(n.nodeId, (n.childIds ?? []).some((id: string) => {
-          const c = byId.get(id);
-          return c && ((!c.ignored && INTERACTIVE.has(c.role?.value)) || hasInteractive(c));
-        }));
-      }
-      return interactiveBelow.get(n.nodeId)!;
+    /** Whether any node below one passes `test` (ignored ones, which get no line, don't count). */
+    const below = (test: (c: any) => boolean) => {
+      const seen = new Map<string, boolean>();
+      const has = (n: any): boolean => {
+        if (!seen.has(n.nodeId)) {
+          seen.set(n.nodeId, false);
+          seen.set(n.nodeId, (n.childIds ?? []).some((id: string) => {
+            const c = byId.get(id);
+            return c && ((!c.ignored && test(c)) || has(c));
+          }));
+        }
+        return seen.get(n.nodeId)!;
+      };
+      return has;
     };
+    const hasInteractive = below((c) => INTERACTIVE.has(c.role?.value));
+    const hasParts = below((c) => RECORDS.has(c.role?.value) || dom.get(c.backendDOMNodeId)?.clickable === true);
     const textOf = (n: any): string => {
       let out = "";
       const go = (x: any) => {
@@ -203,9 +211,11 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
       const leaf = LEAF.has(role) || shown === "textbox";
       // Not a control, but something to scroll, drag or focus: it gets a ref. One with no role of its own is
       // shown by what it is (`scrollable`, `draggable`, `focusable`); the others are flags after the ref.
-      const focusable = !interactive && !inside && fact?.focusable === true && !hasInteractive(n);
+      const bare = FLAT.has(role) || ((role === "Section" || role === "group") && !name) || !role; // no role of its own
+      // A bare tab stop would be taken for one control, so not one around rows or clickable things.
+      const focusable = !interactive && !inside && fact?.focusable === true && !hasInteractive(n) && !(bare && hasParts(n));
       const kinds = [fact?.scrollable && !leaf && "scrollable", fact?.draggable && "draggable", focusable && "focusable"].filter(Boolean) as string[];
-      if (kinds.length && !interactive && (FLAT.has(role) || ((role === "Section" || role === "group") && !name) || !role)) shown = kinds.shift()!;
+      if (kinds.length && !interactive && bare) shown = kinds.shift()!;
       const marked = !interactive && (shown !== role || kinds.length > 0);
       if (!interactive && !marked && (FLAT.has(role) || (!name && (role === "group" || role === "Section")) || (opts.interactive && role !== "heading"))) {
         return kids(depth, ctx, inside);

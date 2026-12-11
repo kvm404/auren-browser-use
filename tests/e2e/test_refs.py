@@ -1,5 +1,6 @@
 """Refs for what isn't a control (scroll containers, draggables, tab stops), and a ref whose element is gone."""
 
+import re
 import unittest
 
 from harness import Browser, abu_client
@@ -61,6 +62,25 @@ class Refs(unittest.TestCase):
         self.assertEqual(self.eval(tab, "scrollY"), 0)                # the box scrolled, not the page
         self.c.call("input.drag", tab=tab, ref=card, to=ref(s["snapshot"], "region", "Bin"))
         self.assertEqual(self.eval(tab, "log"), ["keybox click", "keybox key=x", "feed scrolled", "dropped:card"])
+
+    def test_a_tab_stop_around_rows_does_not_swallow_them(self):
+        tab, s = self.open("chatlist.html")
+        chats = ("Sam Lee", "Book club", "Mum")
+
+        def row(snapshot: str, name: str) -> str:
+            m = re.search(rf'- clickable "{name} [^"]*" \[ref=(e\d+)\]', snapshot)
+            self.assertTrue(m, f"no clickable row {name!r} in:\n{snapshot}")
+            return m.group(1)
+
+        for text in (s["snapshot"], self.c.call("page.snapshot", tab=tab, interactive=True)["snapshot"]):
+            self.assertEqual(len({row(text, name) for name in chats}), 3)
+            # the wrappers aren't one control; a tab stop with only text in it still is
+            self.assertEqual(re.findall(r'- focusable "([^"]*)"', text), ["Shortcuts Press N for a new chat"])
+        refs = {name: row(s["snapshot"], name) for name in chats}
+        for name in ("Mum", "Sam Lee", "Book club"):                 # the last one starts with the roving focus
+            self.assertTrue(self.c.call("input.click", tab=tab, ref=refs[name])["delivered"])
+            self.assertEqual(self.eval(tab, "opened.textContent"), "Open: " + name)
+        self.assertEqual(self.eval(tab, "log"), ["Mum", "Sam Lee", "Book club"])
 
     # --- an element that is gone ---
 
