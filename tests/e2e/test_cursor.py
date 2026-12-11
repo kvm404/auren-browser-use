@@ -62,18 +62,18 @@ def png_pixels(data: bytes) -> tuple[int, int, list[bytes]]:
     return w, h, [r if bpp == 3 else b"".join(r[i:i + 3] for i in range(0, len(r), 4)) for r in rows]
 
 
-def ink_near(png: bytes, x: float, y: float, scale: float = 1, radius: int = 40) -> int:
-    """How many pixels of the cursor's colour are within `radius` CSS px of (x, y)."""
+def ink_pixels(png: bytes, x: float, y: float, scale: float = 1, radius: int = 40) -> list[tuple]:
+    """The pixels of the cursor's colour within `radius` CSS px of (x, y), as (dx, dy, rgb) from it."""
     w, h, rows = png_pixels(png)
     cx, cy, r = int(x * scale), int(y * scale), int(radius * scale)
-    count = 0
+    found = []
     for yy in range(max(0, cy - r), min(h, cy + r)):
         row = rows[yy]
         for xx in range(max(0, cx - r), min(w, cx + r)):
             p = row[xx * 3:xx * 3 + 3]
             if all(abs(p[i] - INK[i]) < 40 for i in range(3)):
-                count += 1
-    return count
+                found.append((xx - cx, yy - cy, tuple(p)))
+    return found
 
 
 class DevTools:
@@ -202,14 +202,20 @@ class Cursor(unittest.TestCase):
         dt = DevTools(devtools_port(self.b), self.b.url("cursor.html"))
         self.addCleanup(dt.close)
         scale = self.eval(tab, "devicePixelRatio")
-        self.c.call("input.click", tab=tab, ref=ref(snap, "button", "Press here"))
-        shot = base64.b64decode(self.c.call("page.screenshot", tab=tab)["data"])     # right after the click
         x, y = self.centre(tab, "big")
-        self.assertEqual(ink_near(shot, x, y, scale), 0)
+        def inked(png):                                     # cursor-coloured pixels around the button's middle
+            return set(ink_pixels(png, x, y, scale))
+
+        def shot():
+            return base64.b64decode(self.c.call("page.screenshot", tab=tab)["data"])
+
+        page = inked(shot())                                # the bare page: CI renders blue edges on its text
+        self.c.call("input.click", tab=tab, ref=ref(snap, "button", "Press here"))
+        self.assertEqual(inked(shot()) - page, set())       # right after the click
         time.sleep(0.8)
-        self.assertGreater(ink_near(dt.screenshot(), x, y, scale), 30)                     # what a person sees
-        self.assertEqual(ink_near(base64.b64decode(self.c.call("page.screenshot", tab=tab)["data"]), x, y, scale), 0)
-        self.assertGreater(ink_near(dt.screenshot(), x, y, scale), 30)                     # and it's back after
+        self.assertGreater(len(inked(dt.screenshot()) - page), 30)                          # what a person sees
+        self.assertEqual(inked(shot()) - page, set())
+        self.assertGreater(len(inked(dt.screenshot()) - page), 30)                          # and it's back after
 
     def test_new_document_gets_it_back(self):
         tab, snap = self.open()
