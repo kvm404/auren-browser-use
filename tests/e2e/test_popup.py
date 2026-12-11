@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import EXT, EXT_ID, Browser
+from harness import CHROMIUM, EXT, EXT_ID, Browser
 from test_tabs import wait_event
 
 HERE = Path(__file__).parent
@@ -48,7 +48,10 @@ class Popup(unittest.TestCase):
         with Browser(config='block = ["bank.example"]\n', args=("--remote-debugging-port=0",)) as b:
             [idle] = popup(b, {"text": True}, *shots("ready"))
             self.assertIn("Ready", idle)
-            self.assertIn("Chromium", idle)                       # where: browser and profile from the host
+            # CI runs Chrome for Testing under the name `chromium`: abu says which browser it really is
+            version = subprocess.run([CHROMIUM, "--version"], capture_output=True, text=True).stdout
+            where = "Google Chrome" if "Chrome for Testing" in version else "Chromium"
+            self.assertIn(where, idle)                            # browser and profile from the host
             self.assertIn("No agent is using this browser", idle)
             self.assertIn("abu setup agent claude", idle)
             self.assertIn("All except 1 blocked", idle)
