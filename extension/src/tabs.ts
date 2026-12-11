@@ -9,10 +9,10 @@ import { emit } from "./link";
 import { inTab } from "./queue";
 
 export type How = "opened" | "claimed";
-/** `group`: the title of the abu tab group the tab was put in, or false when `--no-group` opted out. `asked`:
- * urlKey() of the URL open() was given for it, so a page that redirected (localhost:3000 → /login) is still
- * found by the URL the agent asks for. */
-export interface Hold { session: string; how: How; opened_by?: string; group?: string | false; asked?: string }
+/** `group`: the title of the abu tab group the tab was put in, or false when `--no-group` opted out. `asked` and
+ * `landed`: urlKey() of the URL open() was given and of the other page it ended on (localhost:3000 → /login), so
+ * the URL the agent asks for finds the tab while it still shows that page. */
+export interface Hold { session: string; how: How; opened_by?: string; group?: string | false; asked?: string; landed?: string }
 export interface Group { title: string; color: string }
 
 let holds = new Map<number, Hold>();
@@ -144,7 +144,7 @@ export function urlKey(url: string): string | null {
 
 /**
  * A tab already showing `url`, so follow-up work doesn't pile up identical tabs: one this session holds
- * (matched on the URL it shows or the URL it was opened with, so a redirect still matches), else, only when
+ * (matched on the URL it shows, or on the URL open() was redirected from, see Hold), else, only when
  * `unheld` (tabs.open's `claim`: the user's own tabs are otherwise left alone), one nobody holds (claimed here),
  * skipping tabs this session let go of; never one another session holds. Among several, a held one, then the
  * active one, then the most recently used. A tab on Chrome's error page or one Chrome
@@ -155,7 +155,10 @@ async function reuse(session: string, url: string, group: unknown, unheld: boole
   const key = urlKey(url);
   if (!key) return null;
   const mine = (id: number) => holds.get(id)?.session === session;
-  const shows = (t: chrome.tabs.Tab) => urlKey(t.pendingUrl || t.url || "") === key || (mine(t.id!) && holds.get(t.id!)!.asked === key);
+  const shows = (t: chrome.tabs.Tab) => {
+    const now = urlKey(t.pendingUrl || t.url || ""), h = holds.get(t.id!);
+    return now === key || (mine(t.id!) && h!.asked === key && h!.landed === now);
+  };
   const free = (id: number) => { const h = holds.get(id); return h ? h.session === session : unheld && !returned[id]?.includes(session); };
   const rank = (t: chrome.tabs.Tab) => (mine(t.id!) ? 0 : 2) + (t.active ? 0 : 1);
   const tabs = (await chrome.tabs.query({}))
@@ -168,8 +171,6 @@ async function reuse(session: string, url: string, group: unknown, unheld: boole
       if (!free(id)) return null;
       const how = holds.has(id) ? "held" : "claimed";
       const c = await claim(session, id, group);
-      holds.get(id)!.asked = key;
-      await save();
       return { ...c, reused: how };
     }).catch(() => null);
     if (!r) continue;
@@ -180,6 +181,7 @@ async function reuse(session: string, url: string, group: unknown, unheld: boole
       if (now?.discarded || now?.status === "unloaded" || frame?.errorOccurred) await reload(id);
       const done = await settled(id, 10_000).catch(() => false);
       const t2 = await chrome.tabs.get(id).catch(() => t);
+      await landedOn(session, id, url, t2.url || t2.pendingUrl || url);
       const net = errors.of(id);
       return { ...r, url: t2.url || t2.pendingUrl || r.url, title: t2.title ?? r.title, focus_may_move: false,
         ...(done ? {} : { loading: true }), ...(net ? { net_error: net } : {}) };
@@ -188,6 +190,15 @@ async function reuse(session: string, url: string, group: unknown, unheld: boole
     }
   }
   return null;
+}
+
+/** open(url) ended on the page at `at`: when that is another one (a redirect), the hold remembers both. */
+async function landedOn(session: string, tab: number, url: string, at: string) {
+  const h = holds.get(tab), asked = urlKey(url), landed = urlKey(at);
+  if (h?.session !== session || !asked || !landed || asked === landed) return;
+  h.asked = asked;
+  h.landed = landed;
+  await save();
 }
 
 /** Reloads the tab and waits (up to 2 s) for the reload to start, so settled() doesn't see the old load. */
@@ -217,11 +228,12 @@ async function openTab(session: string, url: string, active: boolean, title: str
     tab = w!.tabs![0];
     focusMayMove = true;
   }
-  holds.set(tab.id!, { session, how: "opened", opened_by: session, group: title, asked: urlKey(url) ?? undefined });
+  holds.set(tab.id!, { session, how: "opened", opened_by: session, group: title });
   await save();
   const group = title === false ? null : await grouped(session, title, tab.id!);
   const done = await settled(tab.id!, 10_000);
   const t = await chrome.tabs.get(tab.id!).catch(() => tab);
+  await landedOn(session, tab.id!, url, t.url || t.pendingUrl || url);
   const net = errors.of(tab.id!);
   return { tab: tab.id, url: t.url || t.pendingUrl || url, title: t.title ?? "", focus_may_move: focusMayMove, ...(done ? {} : { loading: true }),
     ...(net ? { net_error: net } : {}), group, untrusted: true };

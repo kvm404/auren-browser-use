@@ -239,9 +239,18 @@ class Groups(unittest.TestCase):
         first = self.open(self.b.url("to-landed?r=1"))
         self.assertIn("landed", first["url"])
         before = self.tab_ids()
-        r = self.c.call("tabs.open", url=self.b.url("to-landed?r=1"))
-        self.assertEqual((r["tab"], r.get("reused")), (first["tab"], "held"))
+        for _ in range(2):
+            r = self.c.call("tabs.open", url=self.b.url("to-landed?r=1"))
+            self.assertEqual((r["tab"], r.get("reused")), (first["tab"], "held"))
         self.assertEqual(self.tab_ids(), before, "no new tab")
+
+    def test_a_tab_that_moved_on_is_not_reused_for_the_url_it_was_opened_with(self):
+        for asked, moved in (("blank.html?m=a", "blank.html?m=b"), ("to-landed?m=redirected", "blank.html?m=c")):
+            first = self.open(self.b.url(asked))
+            self.c.call("page.navigate", tab=first["tab"], url=self.b.url(moved))
+            r = self.open(self.b.url(asked))
+            self.assertNotEqual(r["tab"], first["tab"], asked)
+            self.assertNotIn("reused", r)
 
     def test_a_tab_on_chromes_error_page_is_reloaded_when_reused(self):
         import functools, http.server, socket, threading

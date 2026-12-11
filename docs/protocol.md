@@ -108,11 +108,12 @@ not wipe a Cancel the user pressed a moment before it, when the client hasn't ye
 **`tabs.open`** `{url, active?: false, group?, new_tab?: false, claim?: false}` → `{tab, url, title, group,
 focus_may_move, reused?, loading?, net_error?, untrusted: true}`. First looks for a tab already showing the URL
 (ignoring the `#fragment` and a trailing `/` on the path; scheme and host case-insensitive): one this session holds
-is returned as it is (`reused: "held"`; a tab the session opened also matches the URL it was opened with, so a
-redirect still matches). Tabs the session doesn't hold are left alone unless `claim: true`: then one nobody holds is
-claimed (`reused: "claimed"`, as `tabs.claim`), except one this session released or the user took back from it (an
-explicit `tabs.claim` still can). One another session holds is always skipped. `abu open` and the MCP `open` tool
-send `claim: true`. Among several, one the session holds wins, then the active tab, then the most recently used. A reused tab isn't
+is returned as it is (`reused: "held"`). When `tabs.open` ended on another page than the URL it was given (a
+redirect, say to `/login`), that URL finds the tab too, as long as it still shows the page it landed on. Tabs the
+session doesn't hold are left alone unless `claim: true`: then one nobody holds is claimed (`reused: "claimed"`, as
+`tabs.claim`), except one this session released or the user took back from it (an explicit `tabs.claim` still can).
+One another session holds is always skipped. `abu open` and the MCP `open` tool send `claim: true`. Among several,
+one the session holds wins, then the active tab, then the most recently used. A reused tab isn't
 reloaded unless it shows Chrome's error page or Chrome discarded it; either way the call waits for its load like a
 new tab. `active: true` selects it. `new_tab: true` skips the search. Otherwise opens a new tab
 in the background of the last-focused normal window (or a new unfocused normal window when there's none). Held

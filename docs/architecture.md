@@ -103,9 +103,9 @@ removes them on exit only if they are still its own (same inode, same instance i
 ## Tabs and ownership
 
 - Every tab in every window type is visible to `tabs.list`.
-- The record is `tabId → {session, how: "opened" | "claimed", opened_by, group, asked}` (`asked`: the URL
-  `tabs.open` was given, normalised, so a redirected page is found again). `opened_by` is the session that
-  created the tab and never changes.
+- The record is `tabId → {session, how: "opened" | "claimed", opened_by, group, asked, landed}` (`asked` and
+  `landed`: the URL `tabs.open` was given and the other page it ended on, normalised, so a redirected page is found
+  again, only while the tab still shows it). `opened_by` is the session that created the tab and never changes.
 - Rules: a session can act only in tabs it holds. `tabs.claim` on a tab another session holds fails
   (`held_by_other`); claiming a tab you already hold is a no-op and keeps `how`. `tabs.close` closes only tabs
   the session holds as `opened`. `tabs.release` drops the hold; a released opened tab is the user's from then
