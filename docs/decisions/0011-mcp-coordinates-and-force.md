@@ -1,4 +1,4 @@
-# 0010: MCP agents get coordinates by default, and force clicks
+# 0011: MCP agents get coordinates by default, and force clicks
 
 Date: 2026-12-10. Status: accepted. Supersedes the `mcp_coordinates` default and the "no script strategy over
 MCP" part of architecture.md (Safety, Narrow agent surface) as written before this date.

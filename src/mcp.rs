@@ -1,6 +1,6 @@
 //! `abu mcp`: MCP over stdio (JSON-RPC 2.0, one object per line). Offers the safe subset of the protocol:
 //! no page.eval, raw strategy or raw calls, no cookies or storage. Coordinate clicks, drops, hovers and wheels
-//! are on unless config.toml turns them off (docs/decisions/0010); `force` clicks a covered ref by script.
+//! are on unless config.toml turns them off (docs/decisions/0011); `force` clicks a covered ref by script.
 
 use crate::cli::{Opts, connect, ls_text, render};
 use crate::client::{CallError, Conn, Target, connections};

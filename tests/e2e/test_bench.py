@@ -217,7 +217,7 @@ class ExtensionFrames(unittest.TestCase):
 
 class McpCoordinates(unittest.TestCase):
     def test_tools(self):
-        # On by default (docs/decisions/0010); config.toml can turn them off.
+        # On by default (docs/decisions/0011); config.toml can turn them off.
         for config, opted in (("mcp_coordinates = false\n", False), ("", True), ("mcp_coordinates = true\n", True)):
             with tempfile.TemporaryDirectory(prefix="abu-mcp-") as d:
                 Path(d, "abu").mkdir()

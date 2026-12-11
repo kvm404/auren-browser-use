@@ -298,7 +298,7 @@ frame). An about:blank or about:srcdoc document is judged by the origin it inher
   own checks); `abu mcp` doesn't offer them, nor cookies or storage. It does offer coordinate clicks, hovers,
   wheels and drops (unless config.toml says `mcp_coordinates = false`), only in frames the site lists allow,
   each reporting what the point hit; and `force` on a ref click, a script click past a cover that keeps the
-  site lists and guards and says what covered the element (decision 0010).
+  site lists and guards and says what covered the element (decision 0011).
 - **Other extensions' frames.** Chrome drops an extension's debugger from a page while a frame of another
   extension loads in it, and refuses to attach while one is there. abu re-attaches (for about 3 s) and
   sends reads again; a command that acts on the page is never sent again (the page may be another document
