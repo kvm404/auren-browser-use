@@ -20,25 +20,28 @@ let holds = new Map<number, Hold>();
  * key with newlines in it can never be "__proto__" or "constructor", whatever title the agent picks. */
 let groups: Record<string, number> = {};
 const groupKey = (session: string, title: string, win: number) => `${session}\n${title}\n${win}`;
+/** Every group abu made or joined, kept after its session ends. Any other group is the user's own. */
+let ours: number[] = [];
 /** Tabs each session let go of (released, or the user took them back): open() won't claim them again on its
  * own; an explicit tabs.claim still can. tab → sessions. */
 let returned: Record<string, string[]> = {};
 let loaded: Promise<void> | null = null;
 
 export function load(): Promise<void> {
-  loaded ??= chrome.storage.session.get(["holds", "groups", "returned"]).then(async (v) => {
+  loaded ??= chrome.storage.session.get(["holds", "groups", "returned", "ours"]).then(async (v) => {
     const saved = (v.holds ?? {}) as Record<string, Hold>;
     const live = new Set((await chrome.tabs.query({})).map((t) => t.id));
     holds = new Map(Object.entries(saved).map(([k, h]) => [Number(k), h] as [number, Hold]).filter(([k]) => live.has(k)));
     const g = (v.groups ?? {}) as Record<string, unknown>;
     groups = Object.fromEntries(Object.entries(g).filter(([k, id]) => k.includes("\n") && typeof id === "number")) as typeof groups;
     returned = Object.fromEntries(Object.entries((v.returned ?? {}) as typeof returned).filter(([k]) => live.has(Number(k))));
+    ours = (v.ours ?? []) as number[];
     badge();
   });
   return loaded;
 }
 
-const save = () => (badge(), chrome.storage.session.set({ holds: Object.fromEntries(holds), groups, returned }));
+const save = () => (badge(), chrome.storage.session.set({ holds: Object.fromEntries(holds), groups, returned, ours }));
 const letGoOf = (tab: number, session: string) => { (returned[tab] ??= []).includes(session) || returned[tab].push(session); };
 
 /** The toolbar icon counts the tabs agents hold, in the cursor's cobalt; no badge when they hold none. */
@@ -236,8 +239,8 @@ export async function settled(tab: number, ms: number): Promise<boolean> {
 }
 
 /**
- * Holds the user's tab and puts it in the session's group for `group` (or the default title), even out of a
- * group the user made. With `group: false`, the tab stays where it is (ungrouped or in the user's group).
+ * Holds the user's tab and puts it in the session's group for `group` (or the default title), unless it is in a
+ * group of the user's own, where it stays. With `group: false`, the tab stays where it is, wherever that is.
  * A tab the session already holds stays where it is, unless `group` names another title.
  */
 export async function claim(session: string, tab: number, group?: unknown) {
@@ -260,7 +263,8 @@ export async function claim(session: string, tab: number, group?: unknown) {
   return { tab, url: t.url ?? "", title: t.title ?? "", group: g, untrusted: true };
 }
 
-// --- tab groups: every tab an agent holds sits in a group named after its job. abu never ungroups. ---
+// --- tab groups: an agent's tabs sit in a group named after its job. abu never ungroups, and never moves a tab
+// out of a group of the user's own. ---
 
 const COLORS = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] as const;
 const named = (group: unknown): group is string => typeof group === "string" && group.trim() !== "";
@@ -294,11 +298,17 @@ async function edit<T>(f: () => Promise<T>): Promise<T | undefined> {
 
 let groupLock: Promise<unknown> = Promise.resolve();
 
+/** The session's group for this title and window, which abu has now made or joined. */
+function remember(key: string, id: number) {
+  groups[key] = id;
+  if (!ours.includes(id)) ours.push(id);
+}
+
 /**
  * Puts the tab in the group titled `title` in the tab's own window (a tab never moves windows): the one this
  * session made, else any group already there with that exact title, else a new one: a random colour, one no other group in that
- * window has when there's one left. Never fails the caller: null when it couldn't (app and popup windows
- * can't hold groups, or Chrome kept refusing).
+ * window has when there's one left. A tab in a group of the user's own stays there (that group is returned).
+ * Never fails the caller: null when it couldn't (app and popup windows can't hold groups, or Chrome kept refusing).
  */
 function grouped(session: string, title: string, tab: number): Promise<Group | null> {
   // one at a time, so two tabs for one new title make one group
@@ -311,6 +321,7 @@ async function group(session: string, title: string, tab: number): Promise<Group
   const t = await chrome.tabs.get(tab).catch(() => null);
   if (!t) return null;
   if (t.pinned) return null; // grouping unpins a tab: the user's pinned tab stays pinned, ungrouped
+  if (t.groupId >= 0 && !ours.includes(t.groupId)) return groupOf(tab);
   const w = await chrome.windows.get(t.windowId).catch(() => null);
   if (w?.type !== "normal") return null;
   const k = groupKey(session, title, t.windowId);
@@ -320,7 +331,7 @@ async function group(session: string, title: string, tab: number): Promise<Group
     // a group with this title already in the window (an earlier run's, another agent's, the user's): join it
     g = (await chrome.tabGroups.query({ windowId: t.windowId })).find((x) => x.title === title) ?? null;
     if (g) {
-      groups[k] = g.id;
+      remember(k, g.id);
       await save();
     }
   }
@@ -335,7 +346,7 @@ async function group(session: string, title: string, tab: number): Promise<Group
   const pool = free.length ? free : COLORS;
   const color = pool[Math.floor(Math.random() * pool.length)];
   await edit(() => chrome.tabGroups.update(id, { title, color, collapsed: false }));
-  groups[k] = id;
+  remember(k, id);
   await save();
   return groupOf(tab);
 }
@@ -357,7 +368,7 @@ export async function endSession(session: string, letGo: (tab: number) => Promis
     await letGo(tab);
     holds.delete(tab);
   })));
-  // the groups stay in the window, with their tabs; abu only forgets they were its
+  // the groups stay in the window, with their tabs; abu only forgets they were this session's
   for (const k of Object.keys(groups)) if (k.startsWith(`${session}\n`)) delete groups[k];
   await save();
   return { released: mine };

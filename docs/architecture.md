@@ -124,17 +124,18 @@ removes them on exit only if they are still its own (same inode, same instance i
   made it (maybe the user's own), not `tabs.open`, so it is never closed (decision 0010).
 - Tab groups: every tab a session opens or claims goes into a Chrome tab group in its window, titled by the
   `group` argument or by default the session name without its suffix (`--no-group` / `group: false` opts out).
-  A claimed tab moves even out of a group the user made. `chrome.storage.session` keeps `"session\ntitle\nwindowId" → groupId`
-  (one flat key, so no title can collide with an object's built-in keys). Without a recorded group, or if it is
-  gone (the user ungrouped or closed it), the tab joins a group already in the window with exactly that title (an
-  earlier run's, another agent's, the user's), so a new run of an agent doesn't make a second "claude-code" group;
-  only if there's none is a new one made. Tabs never move across windows, so one title can have a group per
-  window. A new group gets a random colour from Chrome's nine, preferring one no other group in the window uses.
-  Group creation is serialised so parallel opens share one group. Grouping retries while Chrome refuses edits (a
-  tab being dragged) for about a second, then gives up with `group: null`; it never fails the open or claim,
-  and windows other than normal ones aren't grouped. abu never ungroups and never closes a group: when a session
-  ends, its tabs stay open in their groups (only the record is dropped). Adopted tabs (below) join the opener's
-  group.
+  A tab in a group of the user's own (one abu neither made nor joined) is never moved out of it, whether claimed,
+  reused or opened by a page there; the ids of the groups abu used are kept after a session ends.
+  `chrome.storage.session` keeps `"session\ntitle\nwindowId" → groupId` (one flat key, so no title can collide
+  with an object's built-in keys). Without a recorded group, or if it is gone (the user ungrouped or closed it),
+  the tab joins a group already in the window with exactly that title (an earlier run's, another agent's, the
+  user's), so a new run of an agent doesn't make a second "claude-code" group; only if there's none is a new one
+  made. Tabs never move across windows, so one title can have a group per window. A new group gets a random colour
+  from Chrome's nine, preferring one no other group in the window uses. Group creation is serialised so parallel
+  opens share one group. Grouping retries while Chrome refuses edits (a tab being dragged) for about a second, then
+  gives up with `group: null`; it never fails the open or claim, and windows other than normal ones aren't grouped.
+  abu never ungroups and never closes a group: when a session ends, its tabs stay open in their groups (only the
+  session's record is dropped). Adopted tabs (below) join the opener's group.
 - `tabs.open` reuses before it opens: a tab already showing the URL that the session holds is returned, and one
   another session holds is skipped (`new_tab: true` always opens). A tab nobody holds is the user's, and is claimed
   only with `claim: true`: the CLI and MCP send it (an agent asked for a page wants the one already open), while a

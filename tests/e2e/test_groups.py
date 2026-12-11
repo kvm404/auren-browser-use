@@ -103,31 +103,68 @@ class Groups(unittest.TestCase):
         self.assertEqual(r["group"]["title"], "codex")
         self.assertEqual(self.truth(r["tab"])["title"], "codex")
 
-    def test_claim_moves_the_tab_into_the_group_even_out_of_a_users_group(self):
+    def users_group(self, tab: int, title: str) -> int:
+        return self.sw(f"""(async () => {{
+            const g = await chrome.tabs.group({{ tabIds: [{tab}] }});
+            await chrome.tabGroups.update(g, {{ title: {json.dumps(title)} }});
+            return g; }})()""")
+
+    def assert_kept(self, result: dict, tab: int, group: int):
+        t = self.truth(tab)
+        self.assertEqual(t["group"], group, "still in the user's group")
+        self.assertEqual(result["group"], {"title": t["title"], "color": t["color"]}, "and the result says which")
+
+    def test_claim_moves_a_tab_into_the_group(self):
         loose = self.user_tab(self.b.url("blank.html?c=loose"))
         self.assertEqual(self.truth(loose)["group"], -1)
         r = self.c.call("tabs.claim", tab=loose, group="claim test")
         self.assertEqual(r["group"]["title"], "claim test")
         self.assertEqual(self.truth(loose)["title"], "claim test")
 
-        mine = self.user_tab(self.b.url("blank.html?c=mine"))
-        users = self.sw(f"""(async () => {{
-            const g = await chrome.tabs.group({{ tabIds: [{mine}] }});
-            await chrome.tabGroups.update(g, {{ title: "my reading" }});
-            return g; }})()""")
-        self.assertEqual(self.truth(mine)["group"], users)
-        r = self.c.call("tabs.claim", tab=mine, group="claim test")
-        t = self.truth(mine)
-        self.assertNotEqual(t["group"], users, "claimed out of the user's group")
-        self.assertEqual(t["group"], self.truth(loose)["group"])
-        self.assertEqual(r["group"], {"title": "claim test", "color": t["color"]})
-
         # a held tab claimed again under another title moves to that group
-        r = self.c.call("tabs.claim", tab=mine, group="claim other")
-        self.assertEqual(self.truth(mine)["title"], "claim other")
-        for tab in (loose, mine):
-            self.c.call("tabs.release", tab=tab)
-        self.assertEqual(self.truth(mine)["title"], "claim other", "releasing never ungroups")
+        self.c.call("tabs.claim", tab=loose, group="claim other")
+        self.assertEqual(self.truth(loose)["title"], "claim other")
+        self.c.call("tabs.release", tab=loose)
+        self.assertEqual(self.truth(loose)["title"], "claim other", "releasing never ungroups")
+
+    def test_a_tab_in_the_users_own_group_stays_there(self):
+        claimed = self.user_tab(self.b.url("blank.html?u=claim"))
+        users = self.users_group(claimed, "my reading")
+        for params in ({}, {"group": "claim test"}):                    # claimed, then again by another title
+            self.assert_kept(self.c.call("tabs.claim", tab=claimed, **params), claimed, users)
+        self.c.call("tabs.release", tab=claimed)
+
+        url = self.b.url("blank.html?u=reuse")
+        reused = self.user_tab(url)
+        users = self.users_group(reused, "my shopping")
+        r = self.c.call("tabs.open", url=url, group="claim test", claim=True)
+        self.assertEqual((r["tab"], r.get("reused")), (reused, "claimed"))
+        self.assert_kept(r, reused, users)
+        self.c.call("tabs.release", tab=reused)
+
+        # a tab of the agent's that the user moved into their own group is theirs to place
+        opened = self.open(self.b.url("blank.html?u=moved"), group="held job", new_tab=True)["tab"]
+        users = self.users_group(opened, "kept by me")
+        self.assert_kept(self.c.call("tabs.claim", tab=opened, group="elsewhere"), opened, users)
+        # a new tab never starts in the user's group, even right after it
+        r = self.open(self.b.url("blank.html?u=fresh"), group="held job", new_tab=True)
+        self.assertEqual(self.truth(r["tab"])["title"], "held job")
+
+    def test_a_link_opened_from_a_users_group_stays_in_it(self):
+        opener = self.user_tab(self.b.url("newtab.html?theirs"))
+        users = self.users_group(opener, "my links")
+        self.c.call("tabs.claim", tab=opener)
+        snap = self.c.call("page.snapshot", tab=opener)["snapshot"]
+        self.c.call("input.click", tab=opener, ref=ref(snap, "link", "New tab"))
+        while True:
+            e = wait_event(self.c, "tab.opened")
+            if e["params"].get("opener") == opener:
+                break
+        new = e["params"]["tab"]
+        self.addCleanup(self.sw, f"chrome.tabs.remove({new}).catch(() => 0)")
+        time.sleep(1)                                                   # grouping, if it were going to happen
+        self.assertEqual(self.truth(new)["group"], users)
+        self.c.call("tabs.release", tab=opener)
 
     def test_open_returns_the_tab_already_held_without_reloading_it(self):
         url = self.b.url("blank.html?r=held")
@@ -296,6 +333,9 @@ class Groups(unittest.TestCase):
             self.until(lambda: self.held().get(tab, "gone") is None, "the session's hold let go", timeout=30)
             self.assertIn(tab, self.tab_ids(), "still open")
             self.assertEqual(self.truth(tab)["title"], "claude-code", "still grouped")
+            self.c.call("tabs.claim", tab=tab, group="next job")        # still abu's group, not one of the user's
+            self.assertEqual(self.truth(tab)["title"], "next job")
+            self.c.call("tabs.release", tab=tab)
         finally:
             if p.poll() is None:
                 p.stdin.close()

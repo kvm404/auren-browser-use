@@ -91,7 +91,7 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
         claim_props["group"] = s(GROUP);
         (
             "Open a URL; returns once it has loaded (up to 10 s). If a tab already shows that URL it is reused, not reloaded: one you hold (reused: held), else one of the user's that nobody holds (reused: claimed); new_tab forces a fresh background tab. For follow-up work keep using the tab you have (navigate) instead of opening another. You hold the tab afterwards, in the tab group named `group`. net_error (e.g. net::ERR_CONNECTION_REFUSED) means the page didn't load: the tab shows Chrome's error page.",
-            "Take one of the user's tabs to work in, e.g. when the page you need is already open there or the user asks you to. It moves into your tab group; it stays theirs and is never closed.",
+            "Take one of the user's tabs to work in, e.g. when the page you need is already open there or the user asks you to. It moves into your tab group, unless it is in a group of the user's own; it stays theirs and is never closed.",
         )
     };
     vec![

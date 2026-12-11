@@ -128,8 +128,9 @@ edits for about a second). Grouping never fails the request.
 
 **`tabs.claim`** `{tab, group?}` → `{tab, url, title, group, untrusted: true}`. The user's tab (any window type, app
 windows included) becomes the session's to work in. It stays the user's: never closed. It moves into the
-session's tab group (`group` as in `tabs.open`), out of any group the user made; in an app or popup window it
-can't be grouped (`group: null`), and neither can a pinned tab (grouping would unpin it). `held_by_other` if another session holds it; if this session already does, it
+session's tab group (`group` as in `tabs.open`), unless it is in a group of the user's own (one abu neither made
+nor joined): there it stays, and the result's `group` is that one. In an app or popup window it can't be grouped
+(`group: null`), and neither can a pinned tab (grouping would unpin it). `held_by_other` if another session holds it; if this session already does, it
 stays where it is unless `group` names another group, which it then moves to.
 
 **`tabs.release`** `{tab}` → `{}`. Drops the hold. A released opened tab is the user's from then on.
