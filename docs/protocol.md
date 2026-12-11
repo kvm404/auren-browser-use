@@ -107,7 +107,7 @@ not wipe a Cancel the user pressed a moment before it, when the client hasn't ye
 
 **`tabs.open`** `{url, active?: false, group?, new_tab?: false, claim?: false}` → `{tab, url, title, group,
 focus_may_move, reused?, loading?, net_error?, untrusted: true}`. First looks for a tab already showing the URL
-(ignoring the `#fragment` and a trailing `/` on the path; scheme and host case-insensitive): one this session holds
+(`#fragment` included, a trailing `/` on the path ignored; scheme and host case-insensitive): one this session holds
 is returned as it is (`reused: "held"`). When `tabs.open` ended on another page than the URL it was given (a
 redirect, say to `/login`), that URL finds the tab too, as long as it still shows the page it landed on. Tabs the
 session doesn't hold are left alone unless `claim: true`: then one nobody holds is claimed (`reused: "claimed"`, as

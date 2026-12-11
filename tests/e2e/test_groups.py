@@ -173,12 +173,21 @@ class Groups(unittest.TestCase):
         self.until(lambda: self.c.call("page.eval", tab=first["tab"], expression="document.readyState")["value"] == "complete", "loaded")
         self.c.call("page.eval", tab=first["tab"], expression="window.marker = 7; 1")
         before = self.tab_ids()
-        for again in (url, url + "#part", url.replace("http://", "HTTP://")):
+        for again in (url, url.replace("http://", "HTTP://")):
             r = self.c.call("tabs.open", url=again, group="reuse")
             self.assertEqual((r["tab"], r.get("reused")), (first["tab"], "held"), again)
             self.assertEqual(r["group"], first["group"])
         self.assertEqual(self.tab_ids(), before, "no new tab")
         self.assertEqual(self.c.call("page.eval", tab=first["tab"], expression="window.marker")["value"], 7, "not reloaded")
+
+    def test_another_fragment_is_another_page(self):
+        url = self.b.url("blank.html?r=hash")
+        inbox = self.open(url + "#inbox")
+        sent = self.open(url + "#sent")
+        self.assertNotEqual(sent["tab"], inbox["tab"], "a hash-routed app shows another view")
+        self.assertTrue(sent["url"].endswith("#sent"))
+        again = self.open(url + "#inbox")
+        self.assertEqual((again["tab"], again.get("reused")), (inbox["tab"], "held"))
 
     def test_open_leaves_the_users_tab_alone_unless_claim_is_asked(self):
         url = self.b.url("blank.html?r=theirs")

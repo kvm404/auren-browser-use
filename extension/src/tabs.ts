@@ -128,12 +128,12 @@ export async function open(session: string, p: OpenParams) {
   }
 }
 
-/** The URL as open() compares it: no #fragment, no trailing "/" on the path; URL() already lowercases the
- * scheme and host. null for what isn't a URL. */
+/** The URL as open() compares it: with its #fragment (apps like Gmail route by it), no trailing "/" on the path;
+ * URL() already lowercases the scheme and host. null for what isn't a URL. */
 export function urlKey(url: string): string | null {
   try {
     const u = new URL(url);
-    return `${u.protocol}//${u.host}${u.pathname.replace(/\/$/, "")}${u.search}`;
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/$/, "")}${u.search}${u.hash}`;
   } catch {
     return null;
   }
