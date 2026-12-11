@@ -117,11 +117,8 @@ export async function open(session: string, p: OpenParams) {
   if (!allows(url)) fail("blocked_site", "that site is blocked by the site lists, or isn't http(s)");
   const title: string | false = p.group === false ? false : groupTitle(session, p.group);
   if (p.new_tab !== true) {
-    const found = await reuse(session, url, p.group, p.claim === true);
-    if (found) {
-      if (p.active) await chrome.tabs.update(found.tab, { active: true }).catch(() => {});
-      return found;
-    }
+    const found = await reuse(session, p);
+    if (found) return found;
   }
   const errors = netErrors(); // before the tab exists: a refused connection fails fast
   try {
@@ -143,15 +140,16 @@ export function urlKey(url: string): string | null {
 }
 
 /**
- * A tab already showing `url`, so follow-up work doesn't pile up identical tabs: one this session holds
+ * A tab already showing `p.url`, so follow-up work doesn't pile up identical tabs: one this session holds
  * (matched on the URL it shows, or on the URL open() was redirected from, see Hold), else, only when
- * `unheld` (tabs.open's `claim`: the user's own tabs are otherwise left alone), one nobody holds (claimed here),
+ * `p.claim` (the user's own tabs are otherwise left alone), one nobody holds (claimed here),
  * skipping tabs this session let go of; never one another session holds. Among several, a held one, then the
  * active one, then the most recently used. A tab on Chrome's error page or one Chrome
  * discarded is reloaded; otherwise it isn't, and the call waits for its load like a new tab.
  * null when there's none (or every claim lost a race).
  */
-async function reuse(session: string, url: string, group: unknown, unheld: boolean) {
+async function reuse(session: string, p: OpenParams) {
+  const { url } = p, unheld = p.claim === true;
   const key = urlKey(url);
   if (!key) return null;
   const mine = (id: number) => holds.get(id)?.session === session;
@@ -166,19 +164,21 @@ async function reuse(session: string, url: string, group: unknown, unheld: boole
     .sort((a, b) => rank(a) - rank(b) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
   for (const t of tabs) {
     const id = t.id!;
-    // like tabs.claim, this waits for the tab's running action; ownership is decided again once inside
-    const r = await inTab(id, async () => {
-      if (!free(id)) return null;
-      const how = holds.has(id) ? "held" : "claimed";
-      const c = await claim(session, id, group);
-      return { ...c, reused: how };
-    }).catch(() => null);
-    if (!r) continue;
-    const errors = netErrors();
+    const errors = netErrors(); // before a reload: a refused connection fails fast
     try {
-      const now = await chrome.tabs.get(id).catch(() => null);
-      const frame = await chrome.webNavigation.getFrame({ tabId: id, frameId: 0 }).catch(() => null);
-      if (now?.discarded || now?.status === "unloaded" || frame?.errorOccurred) await reload(id);
+      // like tabs.claim, this waits for the tab's running action; ownership is decided again once inside. The reload
+      // and the activation happen in the same step: any later, the tab may have been let go of or taken back.
+      const r = await inTab(id, async () => {
+        if (!free(id)) return null;
+        const how = holds.has(id) ? "held" : "claimed";
+        const c = await claim(session, id, p.group);
+        const now = await chrome.tabs.get(id).catch(() => null);
+        const frame = await chrome.webNavigation.getFrame({ tabId: id, frameId: 0 }).catch(() => null);
+        if (now?.discarded || now?.status === "unloaded" || frame?.errorOccurred) await reload(id);
+        if (p.active) await chrome.tabs.update(id, { active: true }).catch(() => {});
+        return { ...c, reused: how };
+      }).catch(() => null);
+      if (!r) continue;
       const done = await settled(id, 10_000).catch(() => false);
       const t2 = await chrome.tabs.get(id).catch(() => t);
       await landedOn(session, id, url, t2.url || t2.pendingUrl || url);

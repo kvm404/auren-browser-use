@@ -5,6 +5,7 @@ chrome.tabs / chrome.tabGroups in the extension's service worker, not from abu's
 import json
 import shutil
 import subprocess
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -200,6 +201,23 @@ class Groups(unittest.TestCase):
         self.assertEqual(self.held()[tab], {"session": "e2e", "how": "claimed"})
         self.assertEqual(self.truth(tab)["title"], "from user")
         self.c.call("tabs.release", tab=tab)
+
+    def test_a_reused_tab_let_go_of_is_not_brought_to_the_front_afterwards(self):
+        front = self.user_tab(self.b.url("blank.html?r=front"))
+        url = self.b.url("slow?r=front")                    # nothing for 2 s: open() is still waiting for the load
+        tab = self.sw(f"chrome.tabs.create({{ url: {json.dumps(url)}, active: false }}).then((t) => t.id)")
+        self.addCleanup(self.sw, f"chrome.tabs.remove({tab}).catch(() => 0)")
+        opener = self.b.new_connection("e2e")
+        self.addCleanup(opener.close)
+        r: dict = {}
+        opening = threading.Thread(target=lambda: r.update(opener.call("tabs.open", url=url, claim=True, active=True)))
+        opening.start()
+        self.until(lambda: self.held()[tab], "claimed")
+        self.c.call("tabs.release", tab=tab)
+        self.sw(f"chrome.tabs.update({front}, {{ active: true }}).then(() => 1)")        # the user moves on
+        opening.join()
+        self.assertEqual(r["reused"], "claimed")
+        self.assertTrue(self.sw(f"chrome.tabs.get({front}).then((t) => t.active)"), "the user's tab stays in front")
 
     def test_a_tab_another_session_holds_is_left_alone(self):
         url = self.b.url("blank.html?r=other")

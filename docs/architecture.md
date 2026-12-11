@@ -142,7 +142,8 @@ removes them on exit only if they are still its own (same inode, same instance i
   plain socket client like Auren never takes over a tab by naming a URL. Tabs a session released or the user took
   back from it are kept in a `returned` record (`tab → sessions`, cleared by an explicit claim or the tab closing)
   and never claimed again by `open`. Pinned tabs aren't grouped. Each
-  candidate is re-checked inside its tab queue, so a lost race falls through to the next one or a new tab.
+  candidate is re-checked inside its tab queue, so a lost race falls through to the next one or a new tab, and is
+  reloaded or activated in that same step, never after it was let go of.
 - New tabs open in the background (`active: false`) in the last-focused normal window: no window is raised,
   no focus moves. If there is no normal window (only app windows), a normal window is created with
   `focused: false`; window managers may still focus it, and the result says `focus_may_move: true`. Real
