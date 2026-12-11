@@ -142,11 +142,22 @@ class Groups(unittest.TestCase):
         self.assertEqual(self.tab_ids(), before, "no new tab")
         self.assertEqual(self.c.call("page.eval", tab=first["tab"], expression="window.marker")["value"], 7, "not reloaded")
 
+    def test_open_leaves_the_users_tab_alone_unless_claim_is_asked(self):
+        url = self.b.url("blank.html?r=theirs")
+        tab = self.user_tab(url)
+        r = self.open(url)                                          # as Auren calls it: just the url
+        self.assertNotEqual(r["tab"], tab)
+        self.assertNotIn("reused", r)
+        self.assertIsNone(self.held()[tab])
+        self.assertEqual(self.truth(tab)["group"], -1, "not regrouped")
+        again = self.c.call("tabs.open", url=url)                   # its own tab is still reused
+        self.assertEqual((again["tab"], again.get("reused")), (r["tab"], "held"))
+
     def test_open_claims_an_unheld_tab_already_showing_the_url(self):
         url = self.b.url("blank.html?r=user")
         tab = self.user_tab(url)
         before = self.tab_ids()
-        r = self.c.call("tabs.open", url=url, group="from user")
+        r = self.c.call("tabs.open", url=url, group="from user", claim=True)
         self.assertEqual((r["tab"], r.get("reused")), (tab, "claimed"))
         self.assertEqual(self.tab_ids(), before, "no new tab")
         self.assertEqual(self.held()[tab], {"session": "e2e", "how": "claimed"})
@@ -159,7 +170,7 @@ class Groups(unittest.TestCase):
         self.addCleanup(other.close)
         theirs = other.call("tabs.open", url=url)["tab"]
         self.addCleanup(self.sw, f"chrome.tabs.remove({theirs}).catch(() => 0)")
-        r = self.open(url)
+        r = self.open(url, claim=True)
         self.assertNotEqual(r["tab"], theirs)
         self.assertNotIn("reused", r)
         self.assertEqual(self.held()[theirs]["session"], "other")
@@ -223,7 +234,7 @@ class Groups(unittest.TestCase):
         url = self.b.url("blank.html?r=letgo")
         first = self.open(url)
         self.c.call("tabs.release", tab=first["tab"])
-        r = self.open(url)
+        r = self.open(url, claim=True)
         self.assertNotEqual(r["tab"], first["tab"], "released: open makes a new tab")
         self.assertNotIn("reused", r)
         self.assertIsNone(self.held()[first["tab"]])
@@ -234,7 +245,7 @@ class Groups(unittest.TestCase):
     def test_a_pinned_tab_is_claimed_but_stays_pinned(self):
         tab = self.user_tab(self.b.url("blank.html?r=pinned"))
         self.sw(f"chrome.tabs.update({tab}, {{ pinned: true }}).then(() => 1)")
-        r = self.c.call("tabs.open", url=self.b.url("blank.html?r=pinned"), group="pins")
+        r = self.c.call("tabs.open", url=self.b.url("blank.html?r=pinned"), group="pins", claim=True)
         self.assertEqual((r["tab"], r.get("reused")), (tab, "claimed"))
         self.assertIsNone(r["group"])
         self.assertTrue(self.sw(f"chrome.tabs.get({tab}).then((t) => t.pinned)"), "still pinned")

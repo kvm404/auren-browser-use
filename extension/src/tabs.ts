@@ -106,7 +106,7 @@ export function netErrors() {
   return { of: (tab: number) => seen.get(tab), stop: () => chrome.webNavigation.onErrorOccurred.removeListener(on) };
 }
 
-export interface OpenParams { url: string; active?: boolean; group?: unknown; new_tab?: boolean }
+export interface OpenParams { url: string; active?: boolean; group?: unknown; new_tab?: boolean; claim?: boolean }
 
 export async function open(session: string, p: OpenParams) {
   const { url } = p;
@@ -114,7 +114,7 @@ export async function open(session: string, p: OpenParams) {
   if (!allows(url)) fail("blocked_site", "that site is blocked by the site lists, or isn't http(s)");
   const title: string | false = p.group === false ? false : groupTitle(session, p.group);
   if (p.new_tab !== true) {
-    const found = await reuse(session, url, p.group);
+    const found = await reuse(session, url, p.group, p.claim === true);
     if (found) {
       if (p.active) await chrome.tabs.update(found.tab, { active: true }).catch(() => {});
       return found;
@@ -141,18 +141,19 @@ export function urlKey(url: string): string | null {
 
 /**
  * A tab already showing `url`, so follow-up work doesn't pile up identical tabs: one this session holds
- * (matched on the URL it shows or the URL it was opened with, so a redirect still matches), else one nobody
- * holds (claimed here), skipping tabs this session let go of; never one another session holds. Among several, a
- * held one, then the active one, then the most recently used. A tab on Chrome's error page or one Chrome
+ * (matched on the URL it shows or the URL it was opened with, so a redirect still matches), else, only when
+ * `unheld` (tabs.open's `claim`: the user's own tabs are otherwise left alone), one nobody holds (claimed here),
+ * skipping tabs this session let go of; never one another session holds. Among several, a held one, then the
+ * active one, then the most recently used. A tab on Chrome's error page or one Chrome
  * discarded is reloaded; otherwise it isn't, and the call waits for its load like a new tab.
  * null when there's none (or every claim lost a race).
  */
-async function reuse(session: string, url: string, group: unknown) {
+async function reuse(session: string, url: string, group: unknown, unheld: boolean) {
   const key = urlKey(url);
   if (!key) return null;
   const mine = (id: number) => holds.get(id)?.session === session;
   const shows = (t: chrome.tabs.Tab) => urlKey(t.pendingUrl || t.url || "") === key || (mine(t.id!) && holds.get(t.id!)!.asked === key);
-  const free = (id: number) => { const h = holds.get(id); return h ? h.session === session : !returned[id]?.includes(session); };
+  const free = (id: number) => { const h = holds.get(id); return h ? h.session === session : unheld && !returned[id]?.includes(session); };
   const rank = (t: chrome.tabs.Tab) => (mine(t.id!) ? 0 : 2) + (t.active ? 0 : 1);
   const tabs = (await chrome.tabs.query({}))
     .filter((t) => t.id !== undefined && free(t.id) && shows(t))

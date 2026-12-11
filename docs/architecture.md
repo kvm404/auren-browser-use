@@ -135,10 +135,12 @@ removes them on exit only if they are still its own (same inode, same instance i
   and windows other than normal ones aren't grouped. abu never ungroups and never closes a group: when a session
   ends, its tabs stay open in their groups (only the record is dropped). Adopted tabs (below) join the opener's
   group.
-- `tabs.open` reuses before it opens: a tab already showing the URL that the session holds is returned, one
-  nobody holds is claimed, one another session holds is skipped (`new_tab: true` always opens). Tabs a session
-  released or the user took back from it are kept in a `returned` record (`tab → sessions`, cleared by an
-  explicit claim or the tab closing) and never claimed again by `open`. Pinned tabs aren't grouped. Each
+- `tabs.open` reuses before it opens: a tab already showing the URL that the session holds is returned, and one
+  another session holds is skipped (`new_tab: true` always opens). A tab nobody holds is the user's, and is claimed
+  only with `claim: true`: the CLI and MCP send it (an agent asked for a page wants the one already open), while a
+  plain socket client like Auren never takes over a tab by naming a URL. Tabs a session released or the user took
+  back from it are kept in a `returned` record (`tab → sessions`, cleared by an explicit claim or the tab closing)
+  and never claimed again by `open`. Pinned tabs aren't grouped. Each
   candidate is re-checked inside its tab queue, so a lost race falls through to the next one or a new tab.
 - New tabs open in the background (`active: false`) in the last-focused normal window: no window is raised,
   no focus moves. If there is no normal window (only app windows), a normal window is created with

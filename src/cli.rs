@@ -218,7 +218,7 @@ fn request(cmd: &Cmd) -> Result<(&'static str, Value), CallError> {
         Cmd::Ls | Cmd::Events => unreachable!(),
         Cmd::Status => ("status", json!({})),
         Cmd::Tabs => ("tabs.list", json!({})),
-        Cmd::Open { url, active, group, no_group, new_tab } => ("tabs.open", json!({"url": url, "active": active, "group": if *no_group { json!(false) } else { json!(group) }, "new_tab": new_tab})),
+        Cmd::Open { url, active, group, no_group, new_tab } => ("tabs.open", json!({"url": url, "active": active, "group": if *no_group { json!(false) } else { json!(group) }, "new_tab": new_tab, "claim": true})),
         Cmd::Claim { tab, group, no_group } => ("tabs.claim", json!({"tab": tab, "group": if *no_group { json!(false) } else { json!(group) }})),
         Cmd::Release { tab } => ("tabs.release", json!({"tab": tab})),
         Cmd::Close { tab } => ("tabs.close", json!({"tab": tab})),

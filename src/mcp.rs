@@ -271,6 +271,10 @@ fn tool_params(tool: &Tool, args: &Value) -> Map<String, Value> {
             params.insert(k.clone(), v.clone());
         }
     }
+    if tool.name == "open" {
+        // An agent's `open` may take a tab of the user's that already shows the URL; the protocol only does when asked.
+        params.insert("claim".into(), json!(true));
+    }
     if tool.name == "snapshot" {
         // Interactive-only by default, except with find or ref: those look for text, which only full snapshots show.
         let narrowed = params.contains_key("find") || params.contains_key("ref");
@@ -481,6 +485,15 @@ mod tests {
         let mut p = pool();
         let r = rpc(&mut p, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open", "arguments": {"url": "https://a", "new_tab": "yes"}}})).unwrap();
         assert!(r["error"]["message"].as_str().unwrap().contains("`new_tab` must be true or false"));
+    }
+
+    #[test]
+    fn open_asks_to_claim_without_offering_it() {
+        for no_group in [false, true] {
+            let open = tools_with(false, no_group).into_iter().find(|t| t.name == "open").unwrap();
+            assert!(open.props.get("claim").is_none());
+            assert_eq!(tool_params(&open, &json!({"url": "https://a"}))["claim"], true);
+        }
     }
 
     #[test]

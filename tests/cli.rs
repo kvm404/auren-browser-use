@@ -187,6 +187,7 @@ fn open_sends_tabs_open_with_the_cli_session() {
     assert_eq!(seen[0]["method"], "tabs.open");
     assert_eq!(seen[0]["session"], "cli");
     assert_eq!(seen[0]["params"]["url"], "https://example.com/");
+    assert_eq!(seen[0]["params"]["claim"], true);
 }
 
 #[test]
