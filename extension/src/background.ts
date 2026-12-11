@@ -10,7 +10,6 @@ import * as tabs from "./tabs";
 import { inTab } from "./queue";
 import * as page from "./page";
 import * as input from "./input";
-import * as el from "./element";
 
 const HOST = "dev.auren.abu";
 const ACTING = new Set(["tabs.open", "tabs.close", "page.navigate", "files.set", "dialog.answer"]);
@@ -22,8 +21,7 @@ type Handler = (p: Params, session: string) => Promise<unknown>;
 const onPage = (f: (tab: number, session: string, p: Params) => Promise<unknown>, acts = false): Handler =>
   (p, s) => {
     debug.enterTurn(s, p.tab);
-    // an action without `expect` may follow its ref to the element a re-render put in its place (element.resolve)
-    return page.withPage(p.tab, s, () => el.retargeting(p.tab, acts && p.expect === undefined, p, () => f(p.tab, s, p)), acts);
+    return page.withPage(p.tab, s, () => f(p.tab, s, p), acts);
   };
 
 const handlers: Record<string, Handler> = {

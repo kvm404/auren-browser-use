@@ -56,7 +56,7 @@ The first request on a connection must be `hello`. Anything else first gets `no_
 | `not_opened` | `tabs.close` on a tab `tabs.open` didn't make for this session (claimed tabs, and tabs a page opened, are released, never closed) |
 | `blocked_site` | the URL, the tab's page or the element's frame is blocked by the site lists |
 | `unsupported_page` | the page can't be acted on (`chrome://`, the Web Store, `file:`, another extension) |
-| `stale_ref` | the ref's element is gone, its role or name changed, or the ref is from another document (an action without `expect` first follows a re-render: see `retargeted` under Actions) |
+| `stale_ref` | the ref's element is gone, its role or name changed, or the ref is from another document |
 | `not_hit` | a click's point lands on something else (covered; `error.data.covered_by` says what, when abu can name it) |
 | `not_focused` | `input.press` with a `ref`: focus isn't in that field |
 | `expect_failed` | a guard in `expect` didn't hold; `error.data` says which |
@@ -265,13 +265,6 @@ taken once the page settled: any navigation the action started has loaded, then 
 if fetch/XHR requests the page started during the action are still out then, abu waits for them (1.5 s at most
 in all) and for quiet again, so a click that loads something shows what it loaded. `settled: false`: the page
 didn't get quiet in time (the observation is what it showed then).
-
-A ref whose element is gone (a re-render replaced it with a new node) is `stale_ref`, except in an action
-without `expect`: that one acts on the one element of the same document that now has the ref's role and
-accessible name, and its result has `retargeted: true` and the new ref under the param that held the old one
-(`ref`, or `to` for a drag). No such element, several, a ref named by its text (`clickable`, `draggable`,
-`focusable`) or without a name, an element that is still there but changed, `expect` set, or a method that
-only reads (`page.inspect`, a snapshot's `ref`): `stale_ref`, as before.
 
 **`input.click`** `{tab, ref, button?: "left", count?: 1, modifiers?: [], force?: false, expect?, expect_download?: false}`
 or `{tab, x, y, …}` → `{delivered, hit?, forced?, covered_by?, download?, invalid?, observation}`. `delivered`: the press

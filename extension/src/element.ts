@@ -222,34 +222,8 @@ export async function inFrame<T = any>(tab: number, f: Frame, body: string, byVa
 
 const stale = (): never => fail("stale_ref", "the element is no longer on the page: take a new snapshot");
 
-/**
- * Per tab, while an action without `expect` runs (retargeting): the refs resolve() moved to the element that
- * replaced theirs, old -> new. A tab runs one action at a time (queue.ts), so one map per tab is enough.
- */
-const moves = new Map<number, Map<string, string>>();
-
-/**
- * Runs an action that may follow a re-render: with `allowed` (the call has no `expect`), a ref whose element
- * is gone resolves to the one element of its frame that now has the same role and name, and the result says
- * `retargeted: true` with the new ref under the param that held the old one (`ref`, `to`).
- */
-export async function retargeting<T>(tab: number, allowed: boolean, p: Record<string, unknown>, work: () => Promise<T>): Promise<T> {
-  if (!allowed) return work();
-  const moved = new Map<string, string>();
-  moves.set(tab, moved);
-  try {
-    const r = await work();
-    if (!moved.size || !r || typeof r !== "object") return r;
-    const out: Record<string, unknown> = { ...r, retargeted: true };
-    for (const k of ["ref", "to"]) if (typeof p[k] === "string" && moved.has(p[k] as string)) out[k] = moved.get(p[k] as string);
-    return out as T;
-  } finally {
-    moves.delete(tab);
-  }
-}
-
 /** The ref's element, if it is still the one the snapshot showed: same document, same role and name. */
-export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>, follow = true): Promise<Target> {
+export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>): Promise<Target> {
   if (typeof ref !== "string" || !ref) fail("bad_request", "ref must be a ref from a snapshot, like e12");
   const r = refs.lookup(tab, ref as string) ?? stale();
   fs ??= await frames(tab);
@@ -261,36 +235,8 @@ export async function resolve(tab: number, ref: unknown, fs?: Map<string, Frame>
     return null;
   });
   const n = ax?.nodes?.find((x: any) => x.backendDOMNodeId === r.backendNodeId);
-  // gone: not in the page's tree any more, or kept alive by the page but out of its document
-  if (follow && moves.has(tab) && (!n || (n.ignored && !(await callOn(tab, { ...r, frame: f! }, "function() { return this.isConnected; }").catch((e) => {
-    if (e.code === "dialog_open") throw e;
-    return false;
-  }))))) {
-    return resolve(tab, await rebind(tab, r, f!), fs, false);
-  }
   if (!n || (n.role?.value ?? "") !== r.role || (await shownName(tab, r, n)) !== r.name) stale();
   return { ...r, frame: f! };
-}
-
-/**
- * The ref for the element that replaced a gone one: the only element in the same document whose role and
- * accessible name are the ref's (one named by its text is never rebound). None or several: stale_ref.
- */
-async function rebind(tab: number, r: refs.Ref, f: Frame): Promise<string> {
-  if (!r.name || refs.TEXT_NAMED.has(r.shown)) stale();
-  const doc = await inFrame(tab, f, "function() { return document; }", false);
-  const q = await send(tab, "Accessibility.queryAXTree", { objectId: doc.objectId, accessibleName: r.name, role: r.role }).catch((e) => {
-    if (e.code === "dialog_open") throw e;
-    return null;
-  });
-  const found = new Set<number>((q?.nodes ?? []).filter((x: any) => !x.ignored && x.backendDOMNodeId).map((x: any) => x.backendDOMNodeId));
-  found.delete(r.backendNodeId);
-  if (found.size !== 1) stale();
-  const m = await refs.minter(tab);
-  const ref = m.ref(f.id, f.loaderId, [...found][0], r.role, r.name, r.shown);
-  await m.save();
-  moves.get(tab)!.set(r.ref, ref);
-  return ref;
 }
 
 /** The name a snapshot shows for a node: its accessible name, or for a nameless clickable (draggable, focusable) its text. */
