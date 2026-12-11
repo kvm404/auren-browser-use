@@ -324,6 +324,12 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   could take the press (a first press has the same race); and a handler that moved the typed text elsewhere while
   the composer already held exactly that text would still get Enter in the composer (it sends what was asked).
 
+### Known limits, not being fixed (2026-12-11, second review)
+- A click at a point, or the read of a page's HTTP status, can still race a navigation into a blocked document
+  within milliseconds.
+- A page that cancels a submit, sends by script, clears a required field and calls `checkValidity()` can still be
+  reported with `invalid`.
+
 ## Next step
 
 Phase 1 complete: see HANDOFF.md. Phase 2 (moving Auren to abu) waits on the owner.
