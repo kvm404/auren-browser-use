@@ -344,10 +344,6 @@ async function group(session: string, title: string, tab: number): Promise<Group
   if (!g || g.windowId !== t.windowId) {
     // a group with this title already in the window (an earlier run's, another agent's, the user's): join it
     g = (await chrome.tabGroups.query({ windowId: t.windowId })).find((x) => x.title === title) ?? null;
-    if (g) {
-      remember(k, g.id);
-      await save();
-    }
   }
   // Read again right before each try: while Chrome refused (a drag), the user may have put the tab in a group of
   // their own, pinned it, or moved it to another window. It then stays where they put it.
@@ -358,6 +354,11 @@ async function group(session: string, title: string, tab: number): Promise<Group
   });
   if (g) {
     if (t.groupId !== g.id && (await move({ groupId: g.id })) === undefined) return null;
+    // only now that the tab is in it: a group abu failed to join may be the user's, and stays theirs
+    if (g.id !== known) {
+      remember(k, g.id);
+      await save();
+    }
     return { title: g.title ?? "", color: g.color };
   }
   const id = await move({ createProperties: { windowId: t.windowId } });

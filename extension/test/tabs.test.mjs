@@ -83,3 +83,16 @@ test("grouping: a tab the user drags into a group of their own isn't moved out b
   }
   groups.clear();
 });
+
+test("grouping: a group of the user's keeps its protection when joining it fails", async () => {
+  groups.set(9, { id: 9, title: "job", color: "red", windowId: 1 });
+  add(3, "https://a.test/joins");
+  refuse = () => { throw new Error("grouping failed"); };
+  assert.equal((await tabs.claim("s", 3, "job")).group, null);
+  refuse = () => {};
+  const theirs = add(4, "https://a.test/theirs", { groupId: 9 });
+  joins.length = 0;
+  assert.equal((await tabs.claim("s", 4, "other")).group.title, "job");
+  assert.equal(theirs.groupId, 9);
+  assert.deepEqual(joins, []);
+});
