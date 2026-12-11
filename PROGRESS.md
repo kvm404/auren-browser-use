@@ -339,6 +339,11 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   `addEventListener` handler and a default cursor get no ref. A row whose own text changes on `mousedown` (an
   unread count clearing) stops the rest of the click: `stale_ref` or `expect_failed` with `applied: "unknown"`,
   though the page may have acted on the press.
+- `input.click`, `input.type` and `input.press` take `observe: false` (no settle wait, no snapshot), for a caller
+  that reads for itself. Not offered by the CLI or MCP tools.
+- Known limits of `observe: false`: the result can come before the page reacted (a navigation not started, a
+  dialog opened by a timer not in the result), and abu stops keeping a background tab drawing at once, so
+  updates a page makes from animation frames can show up to about a second late.
 
 ## Next step
 

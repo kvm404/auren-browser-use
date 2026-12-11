@@ -268,7 +268,15 @@ if fetch/XHR requests the page started during the action are still out then, abu
 in all) and for quiet again, so a click that loads something shows what it loaded. `settled: false`: the page
 didn't get quiet in time (the observation is what it showed then).
 
-**`input.click`** `{tab, ref, button?: "left", count?: 1, modifiers?: [], force?: false, expect?, expect_download?: false}`
+`input.click`, `input.type` and `input.press` take `observe?: true`; a value that isn't `true` or `false` is
+`bad_request`. `observe: false` is for a caller that reads the page itself: the action is the same (guards,
+delivery and read-back checks, `invalid`, `download`, errors), but abu doesn't wait for the page to settle or
+snapshot it, and returns `observation: null`. The session's baseline stays what it was, so its next observation
+includes what these actions changed. The result comes back before the page has reacted: a navigation may not
+have started (`page.wait` for what should show), and `dialog` is there only for a dialog the input opened at
+once (a later one comes as `dialog.opened`).
+
+**`input.click`** `{tab, ref, button?: "left", count?: 1, modifiers?: [], force?: false, expect?, expect_download?: false, observe?: true}`
 or `{tab, x, y, …}` → `{delivered, hit?, forced?, covered_by?, download?, invalid?, observation}`. `delivered`: the press
 and release reached the element. A ref click's press none of which reached the element (it moved, as when the
 browser's debugging bar appears) is aimed and sent once more, after the guards are checked again. `button`
@@ -296,7 +304,7 @@ whatever its fields hold afterwards. `[{ref?, role, name, message}]` in form ord
 one; `message` is the field's `validationMessage` (page text when the page sets its own). `input.press` with
 Enter in an input and `input.type` with `submit: true` report the same.
 
-**`input.type`** `{tab, ref, text, replace?: true, submit?: false, expect?}` →
+**`input.type`** `{tab, ref, text, replace?: true, submit?: false, expect?, observe?: true}` →
 `{check: "ok" | "lines" | "differs" | "unchecked", value?, invalid?, observation}`. Focuses the field with a real click
 (if that click misses because the field moved, it focuses the field directly: only the keys decide whether
 the text landed),
@@ -321,7 +329,7 @@ then read back (`differs` with `value` if the page's handlers changed it); a val
 `bad_request` (`applied: "no"`); `replace` and `submit` don't apply. `page.inspect` and `expect.value` read
 these fields' values too.
 
-**`input.press`** `{tab, keys, ref?, expect?}` → `{invalid?, observation}`. `keys` like `"Enter"`, `"Escape"`,
+**`input.press`** `{tab, keys, ref?, expect?, observe?: true}` → `{invalid?, observation}`. `keys` like `"Enter"`, `"Escape"`,
 `"Control+A"`, `"Shift+Tab"`: one combination per call. With `ref`, the keys go only if focus is in that field
 (`not_focused`). An `expect.field` and `expect.value` are checked right before the keys and again in the page
 at the key event itself, with or without `ref`: a field that no longer holds the text stops the key

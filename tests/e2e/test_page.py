@@ -181,6 +181,72 @@ class Page(unittest.TestCase):
         r = self.c.call("input.click", tab=tab, ref=ref(text, "button", "Add item"), strategy="script")
         self.assertIn('"Item 2"', r["observation"]["text"])
 
+    # --- observe: false ---
+
+    def test_click_without_observation(self):
+        tab, s = self.open("click.html")
+        text = s["snapshot"]
+        add = ref(text, "button", "Add item")
+        r = self.c.call("input.click", tab=tab, ref=add, observe=False)
+        self.assertEqual((r["delivered"], r["observation"]), (True, None))
+        self.assertEqual(self.eval(tab, "list.children.length"), 1)
+        for bad in ("false", 0, None):
+            self.fails("bad_request", "input.click", tab=tab, ref=add, observe=bad)
+        self.assertEqual(self.eval(tab, "list.children.length"), 1)
+        e = self.fails("not_hit", "input.click", tab=tab, ref=ref(text, "button", "Covered"), observe=False)
+        self.assertEqual(e.applied, "no")
+        r = self.c.call("input.click", tab=tab, ref=ref(text, "link", "Download inner"), expect_download=True, observe=False)
+        self.assertTrue(r["download"]["path"].endswith(".html"), r)
+        r = self.c.call("input.click", tab=tab, ref=ref(text, "button", "Ask"), observe=False)
+        self.assertEqual((r["dialog"]["type"], r["observation"]), ("confirm", None))
+        self.c.call("dialog.answer", tab=tab, dialog=r["dialog"]["id"], accept=True)
+
+    def test_type_without_observation(self):
+        tab, s = self.open("form.html")
+        msg = ref(s["snapshot"], "textbox", "Message")
+        r = self.c.call("input.type", tab=tab, ref=msg, text="ping", submit=True, observe=False)
+        self.assertEqual((r["check"], r["observation"]), ("ok", None))
+        self.assertEqual(self.eval(tab, "sent.textContent"), "Sent: ping")
+        r = self.c.call("input.type", tab=tab, ref=ref(s["snapshot"], "textbox", "Shouty"), text="hi", observe=False)
+        self.assertEqual((r["check"], r["value"], r["observation"]), ("differs", "HI", None))
+        self.fails("bad_request", "input.type", tab=tab, ref=msg, text="x", observe="no")
+        self.assertEqual(self.eval(tab, "msg.value"), "ping")
+        self.eval(tab, "document.body.insertAdjacentHTML('afterbegin', '<input id=day type=date aria-label=Day>'); 1")
+        day = ref(self.c.call("page.snapshot", tab=tab)["snapshot"], "Date", "Day")
+        r = self.c.call("input.type", tab=tab, ref=day, text="2024-12-31", observe=False)
+        self.assertEqual((r["check"], r["observation"]), ("ok", None))
+        self.assertEqual(self.eval(tab, "day.value"), "2024-12-31")
+
+    def test_press_without_observation(self):
+        tab, s = self.open("form.html")
+        msg = ref(s["snapshot"], "textbox", "Message")
+        self.c.call("input.type", tab=tab, ref=msg, text="pong")
+        r = self.c.call("input.press", tab=tab, ref=msg, keys="Enter", observe=False)
+        self.assertEqual(r["observation"], None)
+        self.assertEqual(self.eval(tab, "sent.textContent"), "Sent: pong")
+        self.fails("bad_request", "input.press", tab=tab, keys="Enter", observe=1)
+
+        tab, s = self.open("agentfix.html")                             # a held-back submit is still reported
+        email = ref(s["snapshot"], "textbox", "Email")
+        self.c.call("input.type", tab=tab, ref=email, text="a@b.example", observe=False)
+        r = self.c.call("input.press", tab=tab, ref=email, keys="Enter", observe=False)
+        self.assertEqual(([f["name"] for f in r["invalid"]], r["observation"]), (["Name"], None))
+        r = self.c.call("input.click", tab=tab, ref=ref(s["snapshot"], "button", "Place order"), observe=False)
+        self.assertEqual([f["name"] for f in r["invalid"]], ["Name"])
+
+    def test_observation_after_unobserved_actions(self):
+        tab, s = self.open("click.html")
+        add = ref(s["snapshot"], "button", "Add item")
+        for _ in range(2):
+            self.c.call("input.click", tab=tab, ref=add, observe=False)
+        o = self.c.call("input.click", tab=tab, ref=add)["observation"]
+        self.assertEqual((o["kind"], o["base"]), ("diff", s["revision"]))      # against what the session last saw
+        for item in ("Item 1", "Item 2", "Item 3"):
+            self.assertIn(f'+    - text: "{item}"', o["text"].splitlines())
+        self.c.call("input.click", tab=tab, ref=ref(s["snapshot"], "link", "Go to blank"), observe=False)
+        o = self.c.call("page.wait", tab=tab, text="Nothing here.")["observation"]
+        self.assertEqual(o["kind"], "full")                                     # another document
+
     # --- typing ---
 
     def test_type_checks(self):

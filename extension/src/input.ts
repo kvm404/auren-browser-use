@@ -1,7 +1,7 @@
 /**
  * Real input through chrome.debugger (docs/architecture.md, Input): click with aiming and a watch on the
  * trusted events, type with read-back, keys, wheel, selects, hover and file inputs. Every method runs inside
- * the tab's queue (page.ts) and returns an observation.
+ * the tab's queue (page.ts) and returns an observation (click, type and press: unless `observe: false`).
  */
 import { AbuError, acting, fail } from "./errors";
 import * as cursor from "./cursor";
@@ -17,11 +17,20 @@ async function dispatch(tab: number, method: string, params: object): Promise<bo
   return (await el.orDialog(tab, cdp(tab, method, params))) !== el.DIALOG;
 }
 
-/** `submit`: the form the action may have sent; if the page stayed put, the fields that kept it back are reported. */
-async function finish<T extends object>(tab: number, session: string, w: Watch, result: T, expectNav = false, submit?: SubmitWatch | null) {
-  const settled = await settle(tab, w, expectNav);
+/**
+ * `submit`: the form the action may have sent; if the page stayed put, the fields that kept it back are reported.
+ * `look: false`: no wait for the page and no snapshot, so the session's baseline stays what it last saw.
+ */
+async function finish<T extends object>(tab: number, session: string, w: Watch, result: T, expectNav = false, submit?: SubmitWatch | null, look = true) {
+  const settled = look && (await settle(tab, w, expectNav));
   const invalid = submit && !w.nav ? await invalidFields(tab, submit) : null;
-  return { ...result, ...(invalid ? { invalid } : {}), observation: await observe(session, tab, settled), untrusted: true };
+  return { ...result, ...(invalid ? { invalid } : {}), observation: look ? await observe(session, tab, settled) : null, untrusted: true };
+}
+
+/** The `observe` parameter of input.click, input.type and input.press: false for a caller that reads for itself. */
+function observes(p: P): boolean {
+  if (p.observe !== undefined && typeof p.observe !== "boolean") fail("bad_request", "observe must be true or false");
+  return p.observe !== false;
 }
 
 /**
@@ -209,7 +218,7 @@ const changedBefore = (hadExpect: boolean): never =>
  * what covered it (`covered_by`).
  */
 export function click(tab: number, session: string, p: P) {
-  const opts = clickOptions(p);
+  const opts = clickOptions(p), look = observes(p);
   if (p.strategy !== undefined && p.strategy !== "script") fail("bad_request", "strategy must be \"script\" or left out");
   if (p.force !== undefined && typeof p.force !== "boolean") fail("bad_request", "force must be true or false");
   const at = p.ref === undefined ? pointOf(p) : null;
@@ -267,7 +276,7 @@ export function click(tab: number, session: string, p: P) {
         if (coveredBy) result.covered_by = coveredBy;
       }
       if (downloads) result.download = await awaitDownload(downloads, page);
-      return await finish(tab, session, w, result, false, submit);
+      return await finish(tab, session, w, result, false, submit, look);
     } finally {
       downloads?.stop();
       w.stop();
@@ -353,7 +362,7 @@ async function keysLanded(armed: el.Armed, hadExpect: boolean) {
 }
 
 export function press(tab: number, session: string, p: P) {
-  const k = parseKeys(p.keys);
+  const k = parseKeys(p.keys), look = observes(p);
   return acting(async (sent) => {
     const fs = await el.frames(tab);
     let t: el.Target | null = null;
@@ -381,7 +390,7 @@ export function press(tab: number, session: string, p: P) {
       const submit = enter ? await watchSubmit(tab, t ? { kind: "field", t } : { kind: "focused" }) : null;
       sent();
       if ((await pressKey(tab, k)) && armed) await keysLanded(armed, p.expect !== undefined);
-      return await finish(tab, session, w, {}, false, submit);
+      return await finish(tab, session, w, {}, false, submit, look);
     } finally {
       w.stop();
       void armed?.off();
@@ -451,7 +460,7 @@ async function setValue(tab: number, session: string, t: el.Target, p: P, sent: 
     if (r.refused) fail("bad_request", "the field doesn't take that value: dates go as 2024-12-31, times as 13:45, months as 2024-12, weeks as 2024-W52, colours as #12ab34, ranges as a number in range", "no");
     const result: Record<string, unknown> = { check: r.now === p.text ? "ok" : "differs" };
     if (r.now !== p.text) result.value = r.now; // the page's handlers changed it
-    return await finish(tab, session, w, result);
+    return await finish(tab, session, w, result, false, null, p.observe !== false);
   } finally {
     w.stop();
     void armed?.off();
@@ -489,7 +498,7 @@ const unpressed = (e: unknown): never => {
 export function type(tab: number, session: string, p: P) {
   if (typeof p.text !== "string") fail("bad_request", "input.type needs text");
   const text: string = p.text, replace = p.replace !== false, submit = p.submit === true;
-  const hadExpect = p.expect !== undefined;
+  const hadExpect = p.expect !== undefined, look = observes(p);
   return acting(async (sent) => {
     const fs = await el.frames(tab);
     const t = await el.resolve(tab, p.ref, fs);
@@ -501,7 +510,7 @@ export function type(tab: number, session: string, p: P) {
     const pt = await el.aim(tab, t).catch((e) => (e instanceof AbuError && e.code === "not_hit" ? null : Promise.reject(e)));
     if (pt) cursor.show(tab, { kind: "type", x: pt.x, y: pt.y });
     const w = await watch(tab);
-    const unchecked = () => finish(tab, session, w, { check: "unchecked" });
+    const unchecked = () => finish(tab, session, w, { check: "unchecked" }, false, null, look);
     let armed: el.Armed | null = null;
     try {
       armed = await el.arm(tab, session, t, p.expect, { types: [...CLICK_EVENTS, ...KEY_EVENTS], focus: true, typing: true });
@@ -582,7 +591,7 @@ export function type(tab: number, session: string, p: P) {
           void enter.off();
         }
       }
-      return await finish(tab, session, w, result, false, form);
+      return await finish(tab, session, w, result, false, form, look);
     } finally {
       w.stop();
       void armed?.off();
