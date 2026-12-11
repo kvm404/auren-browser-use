@@ -58,7 +58,9 @@ function navAction(p: P): "url" | "back" | "forward" | "reload" {
 /** The top document's HTTP status (404, 500, ...), when it came over HTTP; read in abu's world, after the load. */
 async function httpStatus(tab: number): Promise<number | null> {
   if (debug.openDialog(tab)) return null;
-  const s = await el.inFrame(tab, el.mainFrame(await el.frames(tab)), "function() { const n = performance.getEntriesByType('navigation')[0]; return n ? n.responseStatus : 0; }").catch(() => 0);
+  const fs = await el.frames(tab), main = el.mainFrame(fs);
+  if (!el.frameAllowed(main, fs)) return null; // a redirect can end on a blocked site: nothing is read there
+  const s = await el.inFrame(tab, main, "function() { const n = performance.getEntriesByType('navigation')[0]; return n ? n.responseStatus : 0; }").catch(() => 0);
   return typeof s === "number" && s > 0 ? s : null;
 }
 

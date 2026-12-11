@@ -48,6 +48,12 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if self.path.startswith("/to-blocked"):     # 302 to a host the tests that use it block
+            self.send_response(302)
+            self.send_header("Location", f"http://blocked.localhost:{self.server.server_address[1]}/blank.html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.startswith("/slow"):           # nothing at all for 2 s, then a page
             time.sleep(2)
             body = b"<!doctype html><title>Slow page</title><h1>Slow page</h1><button>Slow button</button>"

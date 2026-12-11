@@ -623,6 +623,14 @@ class BlockedDocuments(unittest.TestCase):
         e = self.fails("blocked_site", "dialog.answer", tab=pop, dialog=d["dialog"], accept=True)
         self.assertEqual(e.applied, "no")
 
+    def test_nothing_is_read_after_a_redirect_to_a_blocked_site(self):
+        tab = self.c.call("tabs.open", url=self.b.url("blank.html"), new_tab=True)["tab"]
+        self.addCleanup(self.close_if_ours, tab)
+        r = self.c.call("page.navigate", tab=tab, url=self.b.url("to-blocked"))
+        self.assertTrue(r["url"].startswith("http://blocked.localhost:"), r["url"])
+        self.assertNotIn("http_status", r)                  # read by a script in the document: not in this one
+        self.assertEqual(r["observation"]["kind"], "none")
+
     def test_frame_moving_to_a_blocked_site_mid_read(self):
         # The frame goes back and forth between an allowed and a blocked site while the page is read: a read whose
         # frame got another document is thrown away, never returned under the old document's verdict.

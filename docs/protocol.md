@@ -153,7 +153,7 @@ over MCP as `activate`: a tab that doesn't draw (its window hidden) can be scree
 **`page.navigate`** `{tab, url}` or `{tab, action: "back" | "forward" | "reload"}` →
 `{url, title, http_status?, net_error?, observation, untrusted: true}`. `http_status`: the top document's HTTP
 status (`404`, `500`, ...; read from its `PerformanceNavigationTiming.responseStatus` after the load, absent when
-unknown). `net_error`: the load failed (`Page.navigate`'s `errorText` or `webNavigation.onErrorOccurred`, e.g.
+unknown, or when the load ended on a page the site lists block, which isn't read). `net_error`: the load failed (`Page.navigate`'s `errorText` or `webNavigation.onErrorOccurred`, e.g.
 `"net::ERR_CONNECTION_REFUSED"`) and the tab shows Chrome's error page; navigating away from that page works.
 While another extension's frame keeps the debugger out of the
 page (`extension_frame`, nothing sent yet), it navigates through the tabs API instead and returns
