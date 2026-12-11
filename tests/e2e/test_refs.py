@@ -82,6 +82,14 @@ class Refs(unittest.TestCase):
             self.assertEqual(self.eval(tab, "opened.textContent"), "Open: " + name)
         self.assertEqual(self.eval(tab, "log"), ["Mum", "Sam Lee", "Book club"])
 
+    def test_a_tab_stop_around_a_plain_list_keeps_its_ref(self):
+        tab, s = self.open("keylist.html")
+        panel = re.search(r'- focusable ".*Press R to refresh.*Press Q to quit" \[ref=(e\d+)\]', s["snapshot"]).group(1)    # (list markers in its name)
+        ref(s["snapshot"], "focusable", "Release notes")             # an article in a tab stop too
+        inter = self.c.call("page.snapshot", tab=tab, interactive=True)["snapshot"]
+        self.assertRegex(inter, rf'- focusable ".*Press Q to quit" \[ref={panel}\]')
+        self.assertTrue(self.c.call("input.click", tab=tab, ref=panel)["delivered"])     # (once focused, its ref goes stale: PROGRESS.md)
+
     # --- an element that is gone ---
 
     def test_a_gone_element_is_stale_even_when_one_other_looks_like_it(self):

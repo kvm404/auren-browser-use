@@ -202,7 +202,7 @@ than fits; not the page's own scroller), a `draggable="true"` element, and an el
 `draggable` or `focusable` (the last two named by their text, like `clickable`; a scroll container only by
 its accessible name, since its text keeps changing); one with a role keeps it and says `[scrollable]` or
 `[draggable]` after its ref (`- button "Card" [ref=e3] [draggable]`). A tab stop with no role of its own that
-holds rows (row, list item, article, tree item, option, grid, tree) or something clickable is a wrapper for the
+holds rows (row, tree item, option, grid, tree) or something clickable is a wrapper for the
 keyboard, not a `focusable`: what's inside gets refs of its own (a chat list's rows). Same-origin links show their path, others the full URL. Named containers
 (region, group, dialog, table, grid, list, tree, form, article, tabpanel, landmarks, figure) get a ref too
 where they are shown (not in `interactive` snapshots): to drop on, or to scope a snapshot to. Date, time and

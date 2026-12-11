@@ -34,8 +34,9 @@ const CONTAINER = new Set(["region", "group", "dialog", "alertdialog", "table", 
   "article", "tabpanel", "navigation", "main", "complementary", "search", "figure"]);
 // What a found line shows around it: the record it is part of.
 const RECORD = new Set(["row", "listitem", "article", "treeitem", "option"]);
-// A tab stop around these (or around anything clickable) is there for the keyboard: it isn't one control.
-const RECORDS = new Set([...RECORD, "grid", "treegrid", "tree"]);
+// A tab stop around these (or around anything clickable) is there for the keyboard: it isn't one control. Not a
+// plain list or an article: a key-handling panel of text has those inside it.
+const RECORDS = new Set(["row", "treeitem", "option", "grid", "treegrid", "tree"]);
 // Structure without meaning of its own: its children are shown in its place.
 const FLAT = new Set(["generic", "none", "presentation", "paragraph", "RootWebArea", "LayoutTable", "LayoutTableRow",
   "LayoutTableCell", "LabelText", "strong", "emphasis", "code", "time", "mark", "subscript", "superscript", "Abbr", "Ruby"]);

@@ -339,11 +339,17 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   `addEventListener` handler and a default cursor get no ref. A row whose own text changes on `mousedown` (an
   unread count clearing) stops the rest of the click: `stale_ref` or `expect_failed` with `applied: "unknown"`,
   though the page may have acted on the press.
+- A plain list or an article inside a tab stop doesn't count as rows: that tab stop stays a `focusable` (a key-handling
+  panel of text), found in review. Known limits: once such a panel has the focus the browser names it from its content,
+  without a list's bullets, so a ref to it goes stale (`input.press` with that ref fails; it is how main behaves, not
+  caused by this branch); and a `focusable` inside another bare tab stop that wraps an article or list keeps no ref
+  of its own.
 - `input.click`, `input.type` and `input.press` take `observe: false` (no settle wait, no snapshot), for a caller
   that reads for itself. Not offered by the CLI or MCP tools.
 - Known limits of `observe: false`: the result can come before the page reacted (a navigation not started, a
   dialog opened by a timer not in the result), and abu stops keeping a background tab drawing at once, so
-  updates a page makes from animation frames can show up to about a second late.
+  updates a page makes from animation frames can show up to about a second late; a form that submits itself again
+  about 100 ms after the action is missed by `invalid`, which is read right away.
 
 ## Next step
 
