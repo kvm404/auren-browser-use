@@ -19,6 +19,7 @@ const replies = {
   "Accessibility.queryAXTree": { nodes: [{ name: { value: "Send" } }] },
 };
 globalThis.chrome = {
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   debugger: {
     onDetach: { addListener() {} },
     onEvent: { addListener: (f) => (onEvent = f) },
@@ -54,7 +55,9 @@ test("a dialog during the name read after arming removes the listeners", async (
   dialogOnName = true;
   await assert.rejects(arm(), { code: "dialog_open" });
   dialogOnName = false;
+  assert.ok(!removed()); // the page can't answer while the dialog is open
   onEvent({ tabId: 7 }, "Page.javascriptDialogClosed", {});
+  await new Promise((r) => setTimeout(r, 50)); // the removal runs after the close, not inside it
   assert.ok(removed());
 });
 

@@ -7,6 +7,7 @@ import { build } from "esbuild";
 
 const handlers = {};
 globalThis.chrome = {
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   debugger: {
     onDetach: { addListener: (f) => (handlers.detach = f) },
     onEvent: { addListener() {} },

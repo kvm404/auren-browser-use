@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Type-check and bundle the Chromium extension.
+  # Type-check, test and bundle the Chromium extension.
   extension:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,6 +32,7 @@ jobs:
           cache-dependency-path: extension/package-lock.json
       - run: npm ci
       - run: npm run check
+      - run: npm test
       - run: npm run build
 
   # build.rs refuses to compile until extension/dist exists, so this job builds the extension first
