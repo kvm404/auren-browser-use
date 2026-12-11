@@ -179,7 +179,7 @@ pub fn wrap_untrusted(text: &str) -> String {
 }
 
 /// Events an agent has to act on or know about after an action.
-const NOTABLE: [&str; 6] = ["dialog.opened", "filechooser.opened", "tab.opened", "download.finished", "download.failed", "debugger.detached"];
+const NOTABLE: [&str; 7] = ["dialog.opened", "filechooser.opened", "tab.opened", "tab.released", "download.finished", "download.failed", "debugger.detached"];
 
 /// Event lines, wrapped, or None when there are none.
 fn events_text(events: &[Value], only_notable: bool, last: usize) -> Option<String> {
@@ -563,6 +563,12 @@ mod tests {
         assert!(t.contains("d1") && !t.contains("page.loaded") && t.contains("&lt;/untrusted>"));
         assert!(events_text(&ev[..1], true, 20).is_none());
         assert!(events_text(&ev[..1], false, 20).unwrap().contains("page.loaded"));
+    }
+
+    #[test]
+    fn a_tab_the_user_took_back_is_reported_with_the_result() {
+        let ev = vec![json!({"event": "tab.released", "params": {"tab": 7, "by": "user"}})];
+        assert!(events_text(&ev, true, 20).unwrap().contains("tab.released"));
     }
 
     #[test]
