@@ -101,7 +101,7 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
         t("activate", "tabs.activate", "Show one of your tabs in its window (makes a tab in a hidden window draw, e.g. for screenshots).", json!({"tab": tab()}), &["tab"]),
         t("claim", "tabs.claim", claim_desc, claim_props, &["tab"]),
         t("release", "tabs.release", "Stop holding a tab.", json!({"tab": tab()}), &["tab"]),
-        t("close", "tabs.close", "Close a tab you opened (not a claimed one): when the job is done, close the ones that were only steps along the way; leave the result and pages the user will want open.", json!({"tab": tab()}), &["tab"]),
+        t("close", "tabs.close", "Close a tab you opened with `open`. Not a claimed tab, nor one a page opened: release those. When the job is done, close the ones that were only steps along the way; leave the result and pages the user will want open.", json!({"tab": tab()}), &["tab"]),
         t("navigate", "page.navigate", "Go to a URL, or back, forward or reload. Give url or action. The result has http_status (e.g. 404), or net_error (e.g. net::ERR_NAME_NOT_RESOLVED) when the page didn't load.", json!({"tab": tab(), "url": s("Full URL"), "action": {"type": "string", "enum": ["back", "forward", "reload"]}}), &["tab"]),
         t("snapshot", "page.snapshot", "Read the page as an accessibility tree with refs for acting, once it has loaded. Interactive-only by default; set interactive=false for all text. On a big page, use find to get only the lines with some text (with the row or list item around each; the first 200 matches, `found` says how many there are), or ref to read only inside one element. find and ref read all text unless interactive=true.", json!({"tab": tab(), "interactive": b("Only interactive elements (default true, or false with find or ref)"), "max_chars": {"type": "integer", "description": "Cut the text here (default 20000)"}, "find": s("Only lines holding this text (any case)"), "ref": s("Only this element and what's inside it")}), &["tab"]),
         t("wait", "page.wait", "Wait until some text shows on the page (or, with gone, until it doesn't). Returns met and what changed.", json!({"tab": tab(), "text": s("Text to wait for"), "gone": b("Wait for it to go away instead"), "seconds": num("How long to wait, at most 60 (default 10)")}), &["tab", "text"]),
@@ -467,6 +467,8 @@ mod tests {
         assert!(get(&on, "drag").get("to_x").is_some() && get(&on, "drag").get("to_y").is_some());
         assert_eq!(on.iter().find(|t| t.name == "click").unwrap().required, ["tab"]);
         assert_eq!(on.iter().find(|t| t.name == "hover").unwrap().required, ["tab"]);
+        // close says which tabs aren't its to close, page-opened ones included (decision 0010)
+        assert!(on.iter().find(|t| t.name == "close").unwrap().desc.contains("nor one a page opened: release those"));
         // force is offered with or without coordinates
         for coordinates in [false, true] {
             assert_eq!(get(&tools(coordinates), "click")["force"]["type"], "boolean");
