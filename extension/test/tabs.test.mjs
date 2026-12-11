@@ -7,7 +7,10 @@ import { build } from "esbuild";
 
 const live = new Map(); // tab id → tab
 const add = (id, url, more = {}) => live.set(id, { id, url, title: "", status: "complete", groupId: -1, windowId: 1, ...more }).get(id);
-let nextTab = 100;
+let nextTab = 100, nextGroup = 500;
+const groups = new Map(); // group id → group
+const joins = []; // every chrome.tabs.group call
+let refuse = () => {}; // runs before a grouping: throws to refuse it
 const noop = async () => {};
 globalThis.chrome = {
   action: { setBadgeText: noop, setBadgeBackgroundColor: noop },
@@ -19,6 +22,19 @@ globalThis.chrome = {
     get: async (id) => (live.has(id) ? { ...live.get(id) } : Promise.reject(new Error("No tab with id"))),
     create: async ({ url, windowId }) => ({ ...add(nextTab++, url, { windowId }) }),
     update: noop,
+    group: async ({ tabIds, groupId, createProperties }) => {
+      joins.push({ tab: tabIds, group: groupId });
+      refuse();
+      const id = groupId ?? nextGroup++;
+      if (!groups.has(id)) groups.set(id, { id, title: "", color: "grey", windowId: createProperties.windowId });
+      live.get(tabIds).groupId = id;
+      return id;
+    },
+  },
+  tabGroups: {
+    get: async (id) => (groups.has(id) ? { ...groups.get(id) } : Promise.reject(new Error("No group with id"))),
+    query: async ({ windowId }) => [...groups.values()].filter((g) => g.windowId === windowId),
+    update: async (id, change) => Object.assign(groups.get(id), change),
   },
 };
 
@@ -46,4 +62,24 @@ test("open: a tab that a running navigation takes elsewhere isn't reused", async
   assert.equal(tabs.holdOf(1).asked, undefined, "the other page isn't remembered as where that URL leads");
   live.delete(r.tab);
   live.delete(1);
+});
+
+test("grouping: a tab the user drags into a group of their own isn't moved out by the retry", async () => {
+  groups.set(7, { id: 7, title: "mine", color: "red", windowId: 1 });
+  for (const drop of [{ groupId: 7 }, { windowId: 2 }]) {
+    const tab = add(2, "https://a.test/dragged");
+    joins.length = 0;
+    // Chrome refuses while the user drags; they let go before the next try
+    refuse = () => {
+      refuse = () => {};
+      Object.assign(tab, drop);
+      throw new Error("Tabs cannot be edited right now (user may be dragging a tab).");
+    };
+    await tabs.claim("s", 2, "job");
+    assert.equal(joins.length, 1, "no second try");
+    assert.equal(tab.groupId, drop.groupId ?? -1);
+    await tabs.release("s", 2);
+    live.delete(2);
+  }
+  groups.clear();
 });

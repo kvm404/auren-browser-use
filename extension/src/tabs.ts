@@ -349,11 +349,18 @@ async function group(session: string, title: string, tab: number): Promise<Group
       await save();
     }
   }
+  // Read again right before each try: while Chrome refused (a drag), the user may have put the tab in a group of
+  // their own, pinned it, or moved it to another window. It then stays where they put it.
+  const move = (to: Omit<chrome.tabs.GroupOptions, "tabIds">) => edit(async () => {
+    const now = await chrome.tabs.get(tab);
+    if (now.windowId !== t.windowId || now.pinned || (now.groupId >= 0 && !ours.includes(now.groupId))) throw new Error("the user moved the tab");
+    return chrome.tabs.group({ ...to, tabIds: tab });
+  });
   if (g) {
-    if (t.groupId !== g.id && (await edit(() => chrome.tabs.group({ groupId: g.id, tabIds: tab }))) === undefined) return null;
+    if (t.groupId !== g.id && (await move({ groupId: g.id })) === undefined) return null;
     return { title: g.title ?? "", color: g.color };
   }
-  const id = await edit(() => chrome.tabs.group({ tabIds: tab, createProperties: { windowId: t.windowId } }));
+  const id = await move({ createProperties: { windowId: t.windowId } });
   if (id === undefined) return null;
   const used = new Set((await chrome.tabGroups.query({ windowId: t.windowId })).filter((x) => x.id !== id).map((x) => x.color));
   const free = COLORS.filter((c) => !used.has(c));
