@@ -245,6 +245,7 @@ function painter(a: Paint, from: { x: number; y: number } | null): unknown {
   }
 
   // --- the action ---
+  s.stage.style.display = ""; // a screenshot's hide that came back too late is never undone otherwise
   s.reshow();
   const seq = ++s.seq;
   const end = a.kind === "drag" ? { x: a.to_x, y: a.to_y } : { x: a.x, y: a.y };
