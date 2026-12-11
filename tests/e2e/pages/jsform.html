@@ -1,0 +1,20 @@
+<!doctype html>
+<title>Forms sent by script</title>
+<form id=chat>
+  <label>Message <input name=m required></label>
+  <button>Send</button>
+</form>
+<form id=quick>
+  <label>Reply <input name=m required></label>
+  <button>Post</button>
+</form>
+<div id=host></div>
+<script>
+  const sent = [];
+  // handles the submit itself: sends, clears the box and has its validity looked at again
+  chat.onsubmit = e => { e.preventDefault(); sent.push(chat.m.value); chat.m.value = ''; chat.checkValidity(); };
+  // never lets the form submit: sends from the click, then clears
+  quick.querySelector('button').onclick = e => { e.preventDefault(); sent.push(quick.m.value); quick.m.value = ''; };
+  // a form in a shadow root, whose events stay inside it
+  host.attachShadow({ mode: 'open' }).innerHTML = '<form><label>Code <input required></label><button>Redeem</button></form>';
+</script>

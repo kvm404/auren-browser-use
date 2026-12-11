@@ -286,8 +286,9 @@ or it isn't visible: the site lists, the ref's stale check and the guards still 
 plain left click (`bad_request` with `x`, `y`, another button, `count` or modifiers). `strategy: "script"` does
 the same click without the report (trusted callers; not over MCP).
 `invalid`: the click was on a form's submit button, the page didn't navigate, and the browser held the form
-back because fields fail its checks (`required`, `pattern`, `type=email`, ...; read from `validity`, which fires
-no events): `[{ref?, role, name, message}]` in form order, at most 10. `ref` when the last snapshot gave the field
+back because fields fail its checks (`required`, `pattern`, `type=email`, ...): it fired `invalid` at them and no
+`submit`. A form the page sends itself (in its `submit` handler, or from a click it cancels) is not reported,
+whatever its fields hold afterwards. `[{ref?, role, name, message}]` in form order, at most 10. `ref` when the last snapshot gave the field
 one; `message` is the field's `validationMessage` (page text when the page sets its own). `input.press` with
 Enter in an input and `input.type` with `submit: true` report the same.
 

@@ -136,6 +136,22 @@ class AgentFixes(unittest.TestCase):
         self.assertNotIn("invalid", r)
         self.assertIn("/blank.html?", self.c.call("page.eval", tab=tab, expression="location.href")["value"])
 
+    def test_a_form_the_page_sends_itself_is_not_reported_held_back(self):
+        tab, s = self.open("jsform.html")
+        text = s["snapshot"]
+        for box, button in (("Message", "Send"), ("Reply", "Post")):
+            field, button = ref(text, "textbox", box), ref(text, "button", button)
+            self.c.call("input.type", tab=tab, ref=field, text="one")
+            self.assertNotIn("invalid", self.c.call("input.click", tab=tab, ref=button), box)
+            self.assertNotIn("invalid", self.c.call("input.type", tab=tab, ref=field, text="two", submit=True), box)
+            self.c.call("input.type", tab=tab, ref=field, text="three")
+            self.assertNotIn("invalid", self.c.call("input.press", tab=tab, keys="Enter", ref=field), box)
+        self.assertEqual(self.c.call("page.eval", tab=tab, expression="sent")["value"], ["one", "two", "three"] * 2)
+        # the browser itself holds an empty one back, before the page's handler: that is reported, shadow root or not
+        for box, button in (("Message", "Send"), ("Code", "Redeem")):
+            r = self.c.call("input.click", tab=tab, ref=ref(text, "button", button))
+            self.assertEqual([f["name"] for f in r["invalid"]], [box])
+
     # --- 4. select ---
 
     def test_select_lists_the_options_there_are(self):
