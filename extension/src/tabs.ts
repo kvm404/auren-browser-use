@@ -166,10 +166,12 @@ async function reuse(session: string, p: OpenParams) {
     const id = t.id!;
     const errors = netErrors(); // before a reload: a refused connection fails fast
     try {
-      // like tabs.claim, this waits for the tab's running action; ownership is decided again once inside. The reload
-      // and the activation happen in the same step: any later, the tab may have been let go of or taken back.
+      // like tabs.claim, this waits for the tab's running action; ownership and the page it shows are decided again
+      // once inside (that action may have navigated). The reload and the activation happen in the same step: any
+      // later, the tab may have been let go of or taken back.
       const r = await inTab(id, async () => {
-        if (!free(id)) return null;
+        const current = await chrome.tabs.get(id).catch(() => null);
+        if (!current || !free(id) || !shows(current)) return null;
         const how = holds.has(id) ? "held" : "claimed";
         const c = await claim(session, id, p.group);
         const now = await chrome.tabs.get(id).catch(() => null);
