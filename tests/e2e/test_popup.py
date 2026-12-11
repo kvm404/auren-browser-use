@@ -73,6 +73,15 @@ class Popup(unittest.TestCase):
             self.assertIsNone(held[opened], "taken back: no session holds it")
             self.assertIn(opened, held, "taking back never closes the tab")
 
+    def test_take_over_works_right_after_the_extension_restarts(self):
+        with Browser(args=("--remote-debugging-port=0",)) as b:
+            tab = b.c.call("tabs.open", url=b.url("blank.html"))["tab"]
+            popup(b, {"wait": "opened by agent"}, {"stopWorker": True}, {"click": "button.take"},
+                  {"wait": "No agent is using this browser"})
+            c = b.new_connection("e2e")                           # the restarted extension started a new abu
+            self.addCleanup(c.close)
+            self.assertIsNone({t["tab"]: t["held"] for t in c.call("tabs.list")["tabs"]}[tab])
+
     def test_states_the_test_browser_cant_reach(self):
         """Drawn from fixtures: not set up, abu stopped, an old extension still running, uploads without file access."""
         with Browser(args=("--remote-debugging-port=0",)) as b:

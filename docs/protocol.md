@@ -369,7 +369,7 @@ warning or a save dialog waiting for the user); `input.click`'s `download` gets 
 | `page.loaded` | `{tab, url, title}`: the top frame finished loading |
 | `tab.opened` | `{tab, opener, url}`: a page in a held tab opened this one; now held as `claimed`: usable, never closed ([decision 0010](decisions/0010-page-opened-tabs-are-claimed.md)) |
 | `tab.closed` | `{tab}` |
-| `tab.released` | `{tab, by: "user"}`: the user took the tab back from the extension's popup; the session no longer holds it |
+| `tab.released` | `{tab, by: "user"}`: the user took the tab back from the extension's popup; the session no longer holds it. Sent before any reply that shows the tab unheld |
 | `dialog.opened` | `{tab, dialog, type: "alert" \| "confirm" \| "prompt" \| "beforeunload", message, default}` |
 | `filechooser.opened` | `{tab, chooser, multiple}`: answer with `files.set {chooser}` (only while attached) |
 | `debugger.detached` | `{tab, reason: "canceled_by_user"}`: the user cancelled debugging (other detaches are re-made, or come with `tab.closed`) |

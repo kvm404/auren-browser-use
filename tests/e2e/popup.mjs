@@ -5,6 +5,7 @@
 //   {"click": "<css selector>"}             → clicks it (fails if missing)
 //   {"wait": "<text>", "gone"?: true}       → until the body shows (or no longer shows) the text, 10 s at most
 //   {"shot": "<png path>", "dark"?: bool}   → screenshot of the popup at its own size
+//   {"stopWorker": true}                    → stops the extension's service worker, as an idle one is stopped
 // `{"fixture": {...state}}` as the first step answers the popup's state requests with that object instead
 // of the service worker's (to draw states a test browser can't reach, like a missing host).
 import { readFileSync, writeFileSync } from "node:fs";
@@ -67,6 +68,15 @@ for (const step of steps.slice(i)) {
   if (step.wait) {
     const has = `document.body.innerText.includes(${JSON.stringify(step.wait)})`;
     await until(step.gone ? `!${has}` : has);
+  }
+  if (step.stopWorker) {
+    const worker = async () => (await send("Target.getTargets")).targetInfos.find((t) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${id}/`));
+    const { targetId: old } = await worker();
+    await send("Target.closeTarget", { targetId: old });
+    for (const end = Date.now() + 10_000; (await worker())?.targetId === old; ) {
+      if (Date.now() > end) throw new Error("the service worker didn't stop");
+      await new Promise((r) => setTimeout(r, 20));
+    }
   }
   if (step.shot) {
     await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: step.dark ? "dark" : "light" }] });

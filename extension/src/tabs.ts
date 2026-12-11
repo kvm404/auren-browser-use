@@ -388,15 +388,17 @@ export async function endSession(session: string, letGo: (tab: number) => Promis
 
 /** The user takes the tab back from the popup, whichever session holds it: after its running action, the
  * debugger lets go and the hold ends. The session hears `tab.released`; the tab is never closed. */
-export function takeBack(tab: number, letGo: (tab: number) => Promise<unknown>) {
+export async function takeBack(tab: number, letGo: (tab: number) => Promise<unknown>) {
+  await load(); // the click can be what starts a stopped service worker again
   return inTab(tab, async () => {
     const h = holds.get(tab);
     if (!h) return false;
     await letGo(tab);
     holds.delete(tab);
     letGoOf(tab, h.session);
-    await save();
+    // before any await: it goes out ahead of every reply that could show the tab unheld
     emit("tab.released", { tab, by: "user" }, h.session);
+    await save();
     return true;
   });
 }
