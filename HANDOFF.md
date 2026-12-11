@@ -11,6 +11,9 @@ finding with its outcome: `PROGRESS.md`. The design: `docs/architecture.md`, `do
 
 ## What's built
 
+Note, 2026-12-11: tab groups are now used (to show which tabs agents work in, never to decide ownership), so "no
+tab groups" below is out of date. See ADR 0002, amended.
+
 | Must-have | Where | How it's checked |
 |---|---|---|
 | Several browsers and profiles at once, exact identity | `src/identity.rs`, `src/host.rs`: one host and socket per profile, identity proved by a nonce the extension stores (ADR 0001); names and email from `Local State` | `tests/host.rs`; e2e `Profiles` (two profiles, one Chromium, two connections) and `Tabs` |

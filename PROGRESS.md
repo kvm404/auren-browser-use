@@ -20,6 +20,7 @@ Phase 1 of auren-browser-use (`abu`): the browser layer for Auren, replacing Ope
 See docs/decisions/. Summary:
 - 0001 profile identity by a nonce in extension storage (E1 proved it).
 - 0002 ownership kept by the extension, no tab groups (they fail in app windows, E2).
+  (2026-12-11: tab groups are now used to show agents' tabs; they never decide ownership. See 0002, amended.)
 - 0003 one socket per host, named by identity, flock per identity; no central daemon.
 - 0004 AX-tree snapshots, durable refs, no fuzzy fallback.
 - 0005 plain threads, hand-rolled MCP.

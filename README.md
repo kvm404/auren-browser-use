@@ -73,7 +73,7 @@ so agents running side by side never touch each other's tabs; when an agent exit
 become yours.
 
 While an agent works, the page shows its cursor: an arrow that glides to what it clicks, types into, hovers,
-drags or scrolls, a ring on each press, and the session's name beside it. It is drawn for you only: snapshots,
+drags or scrolls, and a ring on each press. It carries no name. It is drawn for you only: snapshots,
 diffs and screenshots leave it out, and clicks pass through it. To turn it off, in `~/.config/abu/config.toml`:
 
 ```toml

@@ -17,7 +17,7 @@ pub struct Config {
     /// Let MCP agents click, hover, scroll and drop at page coordinates (canvases, maps). On by default
     /// (docs/decisions/0011); false: refs only. Points are still checked against the site lists.
     pub mcp_coordinates: bool,
-    /// Show the agent's cursor in pages it acts on (an arrow, a ring on each press, the session's name).
+    /// Show the agent's cursor in pages it acts on (an arrow, a ring on each press; no name).
     pub cursor: bool,
 }
 
