@@ -109,7 +109,7 @@ export function netErrors() {
   return { of: (tab: number) => seen.get(tab), stop: () => chrome.webNavigation.onErrorOccurred.removeListener(on) };
 }
 
-export interface OpenParams { url: string; active?: boolean; group?: unknown; new_tab?: boolean; claim?: boolean }
+export interface OpenParams { url: string; active?: boolean; group?: unknown; new_tab?: boolean; new_window?: boolean; claim?: boolean }
 
 export async function open(session: string, p: OpenParams) {
   const { url } = p;
@@ -122,7 +122,7 @@ export async function open(session: string, p: OpenParams) {
   }
   const errors = netErrors(); // before the tab exists: a refused connection fails fast
   try {
-    return await openTab(session, url, Boolean(p.active), title, errors);
+    return await openTab(session, p, title, errors);
   } finally {
     errors.stop();
   }
@@ -185,7 +185,7 @@ async function reuse(session: string, p: OpenParams) {
       const t2 = await chrome.tabs.get(id).catch(() => t);
       await landedOn(session, id, url, t2.url || t2.pendingUrl || url);
       const net = errors.of(id);
-      return { ...r, url: t2.url || t2.pendingUrl || r.url, title: t2.title ?? r.title, focus_may_move: false,
+      return { ...r, url: t2.url || t2.pendingUrl || r.url, title: t2.title ?? r.title, new_window: false, focus_may_move: false,
         ...(done ? {} : { loading: true }), ...(net ? { net_error: net } : {}) };
     } finally {
       errors.stop();
@@ -218,17 +218,19 @@ async function reload(tab: number) {
   }
 }
 
-async function openTab(session: string, url: string, active: boolean, title: string | false, errors: ReturnType<typeof netErrors>) {
+async function openTab(session: string, p: OpenParams, title: string | false, errors: ReturnType<typeof netErrors>) {
+  const { url, active } = p;
+  const newWindow = p.new_window === true;
   let tab: chrome.tabs.Tab;
-  let focusMayMove = false;
-  const normal = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined);
+  let createdWindow = false;
+  const normal = newWindow ? undefined : await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined);
   if (normal?.id !== undefined && normal.type === "normal") {
     tab = await chrome.tabs.create({ windowId: normal.id, url, active: Boolean(active) });
   } else {
-    // Only app windows (or none): a new normal window, asked not to take focus. Window managers may still focus it.
-    const w = await chrome.windows.create({ url, focused: false, type: "normal" });
+    // Ask for focus only on request. Window managers may still focus a fallback window.
+    const w = await chrome.windows.create({ url, focused: newWindow, type: "normal" });
     tab = w!.tabs![0];
-    focusMayMove = true;
+    createdWindow = true;
   }
   holds.set(tab.id!, { session, how: "opened", opened_by: session, group: title });
   await save();
@@ -237,8 +239,8 @@ async function openTab(session: string, url: string, active: boolean, title: str
   const t = await chrome.tabs.get(tab.id!).catch(() => tab);
   await landedOn(session, tab.id!, url, t.url || t.pendingUrl || url);
   const net = errors.of(tab.id!);
-  return { tab: tab.id, url: t.url || t.pendingUrl || url, title: t.title ?? "", focus_may_move: focusMayMove, ...(done ? {} : { loading: true }),
-    ...(net ? { net_error: net } : {}), group, untrusted: true };
+  return { tab: tab.id, url: t.url || t.pendingUrl || url, title: t.title ?? "", new_window: createdWindow, focus_may_move: createdWindow,
+    ...(done ? {} : { loading: true }), ...(net ? { net_error: net } : {}), group, untrusted: true };
 }
 
 /** Waits up to `ms` for the tab's navigation to commit and its load to finish (no debugger needed); false if it didn't. */

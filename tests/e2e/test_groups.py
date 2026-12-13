@@ -200,6 +200,16 @@ class Groups(unittest.TestCase):
         again = self.c.call("tabs.open", url=url)                   # its own tab is still reused
         self.assertEqual((again["tab"], again.get("reused")), (r["tab"], "held"))
 
+    def test_open_new_window_makes_a_window_of_its_own(self):
+        here = self.open(self.b.url("blank.html?r=here"), new_tab=True)
+        self.assertIs(here["new_window"], False)
+        url = self.b.url("blank.html?r=apart")
+        r = self.open(url, new_window=True, group=False)
+        self.assertIs(r["new_window"], True)
+        self.assertNotEqual(self.truth(r["tab"])["window"], self.truth(here["tab"])["window"])
+        again = self.c.call("tabs.open", url=url, new_window=True)
+        self.assertEqual((again["tab"], again["new_window"]), (r["tab"], False), "reuse comes first")
+
     def test_open_claims_an_unheld_tab_already_showing_the_url(self):
         url = self.b.url("blank.html?r=user")
         tab = self.user_tab(url)

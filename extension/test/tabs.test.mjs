@@ -58,10 +58,43 @@ test("open: a tab that a running navigation takes elsewhere isn't reused", async
   finish();
   const r = await opening;
   assert.notEqual(r.tab, 1);
+  assert.equal(r.new_window, false);
   assert.equal(r.url, "https://a.test/page");
   assert.equal(tabs.holdOf(1).asked, undefined, "the other page isn't remembered as where that URL leads");
   live.delete(r.tab);
   live.delete(1);
+});
+
+test("open: new_window asks for focus even with a normal window open, but reuse still comes first", async (t) => {
+  const url = "https://a.test/window";
+  const created = [];
+  chrome.windows.create = async (options) => {
+    created.push(options);
+    return { tabs: [add(nextTab++, options.url, { windowId: created.length + 1 })] };
+  };
+  t.after(() => delete chrome.windows.create);
+  const r = await tabs.open("s", { url, new_window: true, group: false });
+  assert.deepEqual(created, [{ url, focused: true, type: "normal" }]);
+  assert.equal(r.new_window, true);
+  assert.equal(r.focus_may_move, true);
+  assert.equal(tabs.holdOf(r.tab).how, "opened");
+
+  const again = await tabs.open("s", { url, new_window: true, group: false });
+  assert.equal(again.tab, r.tab);
+  assert.equal(again.new_window, false);
+  assert.equal(again.focus_may_move, false);
+  assert.equal(created.length, 1);
+
+  // With no normal window, the default still asks for an unfocused one.
+  t.mock.method(chrome.windows, "getLastFocused", async () => undefined);
+  const fallback = await tabs.open("s", { url, new_tab: true, group: false });
+  assert.deepEqual(created[1], { url, focused: false, type: "normal" });
+  assert.equal(fallback.new_window, true);
+  assert.equal(fallback.focus_may_move, true);
+  await tabs.release("s", r.tab);
+  await tabs.release("s", fallback.tab);
+  live.delete(r.tab);
+  live.delete(fallback.tab);
 });
 
 test("grouping: a tab the user drags into a group of their own isn't moved out by the retry", async () => {
