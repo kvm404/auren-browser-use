@@ -101,7 +101,7 @@ pub enum Cmd {
         #[arg(long)]
         r#ref: Option<String>,
     },
-    /// Wait until some text shows on the page.
+    /// Wait until some text shows on the page (exit 1 if it doesn't in time).
     Wait {
         tab: u64,
         text: String,
@@ -206,6 +206,13 @@ pub fn run(cmd: Cmd, o: &Opts) -> Result<(), CallError> {
         println!("{}", save_png(&result, path)?.display());
     } else {
         println!("{}", render(method, &result));
+    }
+    // Printed either way; the exit status is for `abu wait ... && abu click ...`.
+    if let Cmd::Wait { gone, .. } = cmd
+        && result["met"] != true
+    {
+        let what = if gone { "wasn't confirmed gone" } else { "didn't show" };
+        return Err(CallError::new("timeout", format!("the text {what} in time")));
     }
     Ok(())
 }
