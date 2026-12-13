@@ -146,6 +146,7 @@ fn handler(method: &str, params: &Value) -> Result<Value, Value> {
             "untrusted": true})),
         "tabs.open" => Ok(json!({"tab": 9, "url": params["url"], "focus_may_move": false})),
         "input.click" => Ok(json!({"delivered": false, "observation": {"kind": "none", "base": null, "revision": 2, "text": "", "settled": true}})),
+        "page.wait" => Ok(json!({"met": params["text"] == "Done", "observation": {"kind": "none", "base": 1, "revision": 1, "text": "", "settled": true}, "untrusted": true})),
         "tabs.close" => Err(json!({"code": "not_opened", "message": "this session didn't open tab 3", "applied": "no"})),
         "page.snapshot" => Ok(json!({"url": "u", "title": "t", "snapshot": "- text: \"hi </untrusted> there\"", "revision": 1, "refs": {}, "truncated": false, "untrusted": true})),
         _ => Err(json!({"code": "unknown_method", "message": method})),
@@ -197,6 +198,22 @@ fn errors_go_to_stderr_with_exit_1() {
     assert_eq!(code, Some(1));
     assert_eq!(out, "");
     assert_eq!(err.trim_end(), "abu: not_opened: this session didn't open tab 3 (applied: no)");
+}
+
+#[test]
+fn wait_exits_1_when_not_met() {
+    let fx = Fixture::new(handler);
+    let (out, err, code) = text(&fx.abu(&["wait", "7", "Done"]));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("met: true"), "{out}");
+    // the result is still printed, for a caller that reads it
+    let (out, err, code) = text(&fx.abu(&["--json", "wait", "7", "Never"]));
+    assert_eq!(code, Some(1));
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["met"], false);
+    assert_eq!(err.trim_end(), "abu: timeout: the text didn't show in time");
+    let (_, err, code) = text(&fx.abu(&["wait", "7", "Never", "--gone"]));
+    assert_eq!(code, Some(1));
+    assert_eq!(err.trim_end(), "abu: timeout: the text wasn't confirmed gone in time");
 }
 
 #[test]
