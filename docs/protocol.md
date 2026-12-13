@@ -105,8 +105,9 @@ not wipe a Cancel the user pressed a moment before it, when the client hasn't ye
 - `held`: `null`, or `{session, how: "opened" | "claimed"}`. `opened`: made by `tabs.open`. `claimed`: taken
   with `tabs.claim`, or opened by a page in a tab the session holds (`tab.opened`).
 
-**`tabs.open`** `{url, active?: false, group?, new_tab?: false, claim?: false}` → `{tab, url, title, group,
-focus_may_move, reused?, loading?, net_error?, untrusted: true}`. First looks for a tab already showing the URL
+**`tabs.open`** `{url, active?: false, group?, new_tab?: false, new_window?: false, claim?: false}` →
+`{tab, url, title, group, new_window, focus_may_move, reused?, loading?, net_error?, untrusted: true}`.
+First looks for a tab already showing the URL
 (`#fragment` included, a trailing `/` on the path ignored; scheme and host case-insensitive): one this session holds
 is returned as it is (`reused: "held"`). When `tabs.open` ended on another page than the URL it was given (a
 redirect, say to `/login`), that URL finds the tab too, as long as it still shows the page it landed on. Tabs the
@@ -115,9 +116,14 @@ session doesn't hold are left alone unless `claim: true`: then one nobody holds 
 One another session holds is always skipped. `abu open` and the MCP `open` tool send `claim: true`. Among several,
 one the session holds wins, then the active tab, then the most recently used. A reused tab isn't
 reloaded unless it shows Chrome's error page or Chrome discarded it; either way the call waits for its load like a
-new tab. `active: true` selects it. `new_tab: true` skips the search. Otherwise opens a new tab
-in the background of the last-focused normal window (or a new unfocused normal window when there's none). Held
-as `opened`. Returns once the page has loaded, or after 10 s with `loading: true`. `net_error` (from
+new tab. `active: true` selects it. `new_tab: true` skips the search.
+
+If no tab is reused, abu holds the new tab as `opened`. By default it opens in the background of the last-focused
+normal window. If there is none, abu creates a normal window and asks it to stay unfocused. With `new_window: true`
+(`abu open --new-window`), abu creates a focused normal window even when others exist. The result's `new_window`
+is true whenever this call created a window, including the fallback, and false otherwise. Older extensions omit
+the field. `focus_may_move` is true for either kind of new window because a window manager may focus even the
+fallback. Returns once the page has loaded, or after 10 s with `loading: true`. `net_error` (from
 `webNavigation.onErrorOccurred`, e.g. `"net::ERR_CONNECTION_REFUSED"`, `"net::ERR_NAME_NOT_RESOLVED"`): the page
 didn't load and the tab shows Chrome's error page; it is still held, and `page.navigate` can take it elsewhere.
 No HTTP status here: opening doesn't attach the debugger (the next `page.navigate` reports one).

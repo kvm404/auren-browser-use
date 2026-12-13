@@ -80,6 +80,7 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
         scroll_desc = "Scroll the page, the scrollable element ref, or whatever is under the point x, y (a map or pane without a ref), by viewports: down, up, or left, right for wide tables, carousels and boards. `moved` says whether anything scrolled.";
     }
     let mut open_props = json!({"url": s("Full URL"), "active": b("Show it in the foreground (default false)"), "new_tab": b("Always open a new tab, even if one already shows the URL (default false)")});
+    open_props["new_window"] = b("Open in a new focused window unless reusing a tab (default false)");
     let mut claim_props = json!({"tab": tab()});
     let (open_desc, claim_desc) = if no_group {
         (
@@ -483,6 +484,7 @@ mod tests {
         let get = |n: &str| tools(false).into_iter().find(|t| t.name == n).unwrap().props;
         assert_eq!(get("open")["group"]["type"], "string");
         assert_eq!(get("open")["new_tab"]["type"], "boolean");
+        assert_eq!(get("open")["new_window"]["type"], "boolean");
         assert_eq!(get("claim")["group"]["type"], "string");
         let mut p = pool();
         let r = rpc(&mut p, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open", "arguments": {"url": "https://a", "new_tab": "yes"}}})).unwrap();

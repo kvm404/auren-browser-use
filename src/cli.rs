@@ -70,7 +70,9 @@ pub enum Cmd {
         /// Leave the tab ungrouped
         #[arg(long)] no_group: bool,
         /// Always open a new tab
-        #[arg(long)] new_tab: bool },
+        #[arg(long)] new_tab: bool,
+        /// Open in a new focused window unless reusing a tab
+        #[arg(long)] new_window: bool },
     /// Take the user's tab into this session.
     Claim { tab: u64, /// Tab group title (default: the session's name)
         #[arg(long, conflicts_with = "no_group")] group: Option<String>,
@@ -218,7 +220,7 @@ fn request(cmd: &Cmd) -> Result<(&'static str, Value), CallError> {
         Cmd::Ls | Cmd::Events => unreachable!(),
         Cmd::Status => ("status", json!({})),
         Cmd::Tabs => ("tabs.list", json!({})),
-        Cmd::Open { url, active, group, no_group, new_tab } => ("tabs.open", json!({"url": url, "active": active, "group": if *no_group { json!(false) } else { json!(group) }, "new_tab": new_tab, "claim": true})),
+        Cmd::Open { url, active, group, no_group, new_tab, new_window } => ("tabs.open", json!({"url": url, "active": active, "group": if *no_group { json!(false) } else { json!(group) }, "new_tab": new_tab, "new_window": new_window, "claim": true})),
         Cmd::Claim { tab, group, no_group } => ("tabs.claim", json!({"tab": tab, "group": if *no_group { json!(false) } else { json!(group) }})),
         Cmd::Release { tab } => ("tabs.release", json!({"tab": tab})),
         Cmd::Close { tab } => ("tabs.close", json!({"tab": tab})),
