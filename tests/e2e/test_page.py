@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from harness import PAGES, Browser, abu_client
+from test_cursor import DevTools
 
 
 def ref(snapshot: str, role: str, name: str) -> str:
@@ -728,6 +729,46 @@ class BlockedDocuments(unittest.TestCase):
                 changed += 1
             self.assertFalse("Blocked secret" in self.c.call("input.press", tab=tab, keys="Escape")["observation"]["text"], "a blocked document was read")
         self.assertGreater(changed, 0)                      # the race did happen, and the post-check caught it
+
+
+class Scaled(unittest.TestCase):
+    """A display scaled to 125%: device pixels aren't CSS pixels."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Browser(args=("--force-device-scale-factor=1.25", "--remote-debugging-port=0", "--remote-allow-origins=*")).__enter__()
+        cls.c = cls.b.c
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.b.__exit__(None, None, None)
+
+    open, event, eval, close_if_ours = Page.open, Page.event, Page.eval, Page.close_if_ours
+
+    def size(self, shot: dict) -> list[int]:
+        head = base64.b64decode(shot["data"])[16:24]        # the PNG itself, not only what's said of it
+        return [int.from_bytes(head[:4]), int.from_bytes(head[4:])]
+
+    def test_screenshot_of_a_pinch_zoomed_page(self):
+        tab, _ = self.open("click.html")
+        port = int((self.b.udd / "DevToolsActivePort").read_text().split()[0])
+        page = DevTools(port, self.b.url("click.html"))
+        self.addCleanup(page.s.close)
+        page.call("Emulation.setPageScaleFactor", pageScaleFactor=2)
+        self.assertEqual(self.eval(tab, "visualViewport.scale"), 2)
+        shot = self.c.call("page.screenshot", tab=tab)      # half the viewport shows, each pixel drawn twice as big
+        for got, whole in zip(self.size(shot), self.eval(tab, "[innerWidth, innerHeight]")):
+            self.assertAlmostEqual(got, whole / 2, delta=1)
+
+    def test_screenshot_pixels_are_click_pixels(self):
+        tab, _ = self.open("click.html")
+        self.assertEqual(self.eval(tab, "devicePixelRatio"), 1.25)
+        view = self.eval(tab, "[innerWidth, innerHeight]")
+        for params in ({}, {"labels": True}, {"format": "jpeg"}):
+            shot = self.c.call("page.screenshot", tab=tab, **params)
+            self.assertEqual([shot["width"], shot["height"]], view, params)
+            if "format" not in params:
+                self.assertEqual(self.size(shot), view)
 
 
 class Races(unittest.TestCase):

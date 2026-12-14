@@ -220,7 +220,10 @@ element's form or composer box, equal for elements that belong together (the `sa
 the element has none, including when its form holds more than one text field.
 
 **`page.screenshot`** `{tab, labels?: false, format?: "png" | "jpeg", quality?}` →
-`{data (base64), mime, width, height, revision?, labeled?, note?}`. `labels` draws each ref of the session's
+`{data (base64), mime, width, height, scale?, revision?, labeled?, note?}`. The image is what the viewport shows,
+at its size in CSS pixels, whatever the display scaling, zoom or pinch zoom, so a position on it is the `x`, `y`
+that input methods take. It is at most 4096 px on its long side: a wider viewport is scaled down and `scale`
+(image pixels per CSS pixel) says by how much. `labels` draws each ref of the session's
 last whole-page snapshot on the image (in the extension, never in the page), where its label covers no other
 element or label; `labeled` counts them, and `note` says when there's no such snapshot to draw from. The tab is kept drawing
 while it's captured; one that doesn't draw within 10 s (a hidden or minimized window) is `timeout`.

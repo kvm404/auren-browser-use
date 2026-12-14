@@ -223,14 +223,15 @@ function base64(buf: ArrayBuffer): string {
 }
 
 /**
- * The viewport as an image, at most 4096 px on its long side; `labels` draws the last snapshot's refs on it.
+ * The viewport as an image, one pixel per CSS pixel (so a position on it is the x, y that input takes), at
+ * most 4096 px on its long side; `labels` draws the last snapshot's refs on it.
  * The tab is kept drawing meanwhile (element.live), and a capture that takes over 10 s fails rather than hang.
  */
 export async function screenshot(tab: number, session: string, p: P) {
   const format = p.format ?? "png";
   if (format !== "png" && format !== "jpeg") fail("bad_request", "format must be png or jpeg");
   const quality = Math.max(0, Math.min(100, Number(p.quality ?? 80)));
-  const doc = el.mainFrame(await el.gate(tab, session)).loaderId;
+  const main = el.mainFrame(await el.gate(tab, session));
   const stop = await el.live(tab);
   let shot: { data: string };
   try {
@@ -241,11 +242,14 @@ export async function screenshot(tab: number, session: string, p: P) {
   } finally {
     await stop();
   }
-  await sameDocument(tab, session, doc);
+  // The capture is in device pixels: draw() brings it to the size, in CSS pixels, of what is showing (display
+  // scaling, browser zoom, and pinch zoom, which shows only part of the viewport).
+  const view = await el.inFrame<[number, number]>(tab, main, "function() { const z = visualViewport.scale; return [innerWidth / z, innerHeight / z]; }");
+  await sameDocument(tab, session, main.loaderId);
   const mime = `image/${format}`;
   const bitmap = await createImageBitmap(await (await fetch(`data:${mime};base64,${shot.data}`)).blob());
   try {
-    return await draw(tab, session, p, shot.data, mime, bitmap, quality);
+    return await draw(tab, session, p, shot.data, mime, bitmap, view, quality);
   } finally {
     bitmap.close();
   }
@@ -256,18 +260,19 @@ async function sameDocument(tab: number, session: string, doc: string) {
   if (el.mainFrame(await el.gate(tab, session)).loaderId !== doc) el.navigated();
 }
 
-async function draw(tab: number, session: string, p: P, data: string, mime: string, bitmap: ImageBitmap, quality: number) {
-  const scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height));
+async function draw(tab: number, session: string, p: P, data: string, mime: string, bitmap: ImageBitmap, [vw, vh]: [number, number], quality: number) {
+  const fit = Math.min(1, 4096 / Math.max(vw, vh)); // image pixels per CSS pixel
+  const W = Math.round(vw * fit), H = Math.round(vh * fit);
   const b = p.labels ? baseline(session, tab) : undefined;
   let placedCount = 0;
-  if (scale === 1 && !p.labels) return { data, mime, width: bitmap.width, height: bitmap.height };
-  const W = Math.round(bitmap.width * scale), H = Math.round(bitmap.height * scale);
+  const scaled = fit < 1 ? { scale: fit } : {}; // said only when an image pixel isn't a CSS pixel
+  if (W === bitmap.width && H === bitmap.height && !p.labels) return { data, mime, width: W, height: H, ...scaled };
   const canvas = new OffscreenCanvas(W, H);
   const g = canvas.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
   g.drawImage(bitmap, 0, 0, W, H);
   if (b) {
-    const vp = (await el.send(tab, "Page.getLayoutMetrics")).cssVisualViewport;
-    const k = W / vp.clientWidth;
+    const k = fit; // element quads are in CSS pixels
     g.font = `bold ${Math.round(11 * k)}px sans-serif`;
     g.lineWidth = Math.max(1, k);
     const overlap = ([x, y, w, h]: number[], [a, b, c, d]: number[]) => !(x + w <= a || a + c <= x || y + h <= b || b + d <= y);
@@ -302,7 +307,7 @@ async function draw(tab: number, session: string, p: P, data: string, mime: stri
     placedCount = placed.length;
   }
   const blob = await canvas.convertToBlob({ type: mime, quality: quality / 100 });
-  const out: Record<string, unknown> = { data: base64(await blob.arrayBuffer()), mime, width: W, height: H };
+  const out: Record<string, unknown> = { data: base64(await blob.arrayBuffer()), mime, width: W, height: H, ...scaled };
   if (p.labels) {
     out.revision = b?.revision ?? null;
     out.labeled = placedCount;
