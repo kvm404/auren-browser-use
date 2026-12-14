@@ -38,58 +38,71 @@ fn read_frame(r: &mut impl Read) -> Option<Value> {
     serde_json::from_slice(&buf).ok()
 }
 
+/// A host for the browser at `udd` (under `root`) with a fake extension answering it: the process, what the
+/// extension received, and its input (for events).
+fn start_host(root: &std::path::Path, udd: &str, handler: Handler) -> (Child, Arc<Mutex<Vec<Value>>>, Arc<Mutex<std::process::ChildStdin>>) {
+    let udd_dir = root.join(udd);
+    fs::create_dir_all(&udd_dir).unwrap();
+    let mut host = fixture_command(root, "host")
+        .env("ABU_HOST_BROWSER", format!("chromium:{}", udd_dir.display()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("can't start abu host");
+    let (stdin, mut stdout) = (Arc::new(Mutex::new(host.stdin.take().unwrap())), host.stdout.take().unwrap());
+    let ext_in = stdin.clone();
+    let seen = Arc::new(Mutex::new(vec![]));
+    let (seen2, udd) = (seen.clone(), udd_dir.clone());
+    std::thread::spawn(move || {
+        while let Some(req) = read_frame(&mut stdout) {
+            let method = req["method"].as_str().unwrap_or("").to_owned();
+            let outcome = match method.as_str() {
+                "identity.probe" => {
+                    let nonce = req["params"]["nonce"].as_str().unwrap();
+                    let store = udd.join("Profile 2").join("Local Extension Settings").join(EXTENSION_ID);
+                    fs::create_dir_all(&store).unwrap();
+                    fs::write(store.join("000003.log"), format!("\x01\x02{nonce}\x03")).unwrap();
+                    fs::write(
+                        udd.join("Local State"),
+                        json!({"profile": {"info_cache": {"Profile 2": {"name": "Work", "user_name": "w@example.com"}}}}).to_string(),
+                    )
+                    .unwrap();
+                    Ok(json!({"version": "0.1.0", "email": ""}))
+                }
+                "policy.set" | "ping" => Ok(json!({})),
+                _ => {
+                    seen2.lock().unwrap().push(req.clone());
+                    handler(&method, &req["params"])
+                }
+            };
+            let reply = match outcome {
+                Ok(r) => json!({"id": req["id"], "result": r}),
+                Err(e) => json!({"id": req["id"], "error": e}),
+            };
+            write_frame(&mut *stdin.lock().unwrap(), &reply);
+        }
+    });
+    (host, seen, ext_in)
+}
+
+fn socket_count(root: &std::path::Path) -> usize {
+    fs::read_dir(root.join("run/abu")).map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count())
+}
+
 impl Fixture {
     fn new(handler: Handler) -> Fixture {
         static N: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!("abu-cli-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&root);
-        for d in ["home", "config", "data", "cache", "state", "run", "udd"] {
+        for d in ["home", "config", "data", "cache", "state", "run"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
         fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
-        let mut host = fixture_command(&root, "host")
-            .env("ABU_HOST_BROWSER", format!("chromium:{}", root.join("udd").display()))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("can't start abu host");
-        let (stdin, mut stdout) = (Arc::new(Mutex::new(host.stdin.take().unwrap())), host.stdout.take().unwrap());
-        let ext_in = stdin.clone();
-        let seen = Arc::new(Mutex::new(vec![]));
-        let (seen2, udd) = (seen.clone(), root.join("udd"));
-        std::thread::spawn(move || {
-            while let Some(req) = read_frame(&mut stdout) {
-                let method = req["method"].as_str().unwrap_or("").to_owned();
-                let outcome = match method.as_str() {
-                    "identity.probe" => {
-                        let nonce = req["params"]["nonce"].as_str().unwrap();
-                        let store = udd.join("Profile 2").join("Local Extension Settings").join(EXTENSION_ID);
-                        fs::create_dir_all(&store).unwrap();
-                        fs::write(store.join("000003.log"), format!("\x01\x02{nonce}\x03")).unwrap();
-                        fs::write(
-                            udd.join("Local State"),
-                            json!({"profile": {"info_cache": {"Profile 2": {"name": "Work", "user_name": "w@example.com"}}}}).to_string(),
-                        )
-                        .unwrap();
-                        Ok(json!({"version": "0.1.0", "email": ""}))
-                    }
-                    "policy.set" | "ping" => Ok(json!({})),
-                    _ => {
-                        seen2.lock().unwrap().push(req.clone());
-                        handler(&method, &req["params"])
-                    }
-                };
-                let reply = match outcome {
-                    Ok(r) => json!({"id": req["id"], "result": r}),
-                    Err(e) => json!({"id": req["id"], "error": e}),
-                };
-                write_frame(&mut *stdin.lock().unwrap(), &reply);
-            }
-        });
+        let (host, seen, ext_in) = start_host(&root, "udd", handler);
         let fx = Fixture { root, host, seen, ext_in };
         let end = Instant::now() + Duration::from_secs(5);
-        while !fs::read_dir(fx.root.join("run/abu")).is_ok_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x == "json"))) {
+        while socket_count(&fx.root) == 0 {
             assert!(Instant::now() < end, "the host never published its socket");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -261,7 +274,11 @@ struct Mcp {
 
 impl Mcp {
     fn start(fx: &Fixture) -> Mcp {
-        let mut child = fixture_command(&fx.root, "mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        Mcp::start_with(fx, &[])
+    }
+
+    fn start_with(fx: &Fixture, args: &[&str]) -> Mcp {
+        let mut child = fixture_command(&fx.root, "mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         Mcp { stdin: child.stdin.take().unwrap(), out: BufReader::new(child.stdout.take().unwrap()), child }
     }
 
@@ -397,4 +414,44 @@ fn mcp_session() {
     std::thread::sleep(Duration::from_secs(7));
     let end = fx.seen().into_iter().find(|m| m["method"] == "session.end").expect("no session.end after the agent left");
     assert_eq!(end["session"], snap["session"]);
+}
+
+/// A browser where the session "me" holds tab 9.
+fn holding(method: &str, params: &Value) -> Result<Value, Value> {
+    match method {
+        "tabs.list" => Ok(json!({"tabs": [{"tab": 9, "held": {"session": "me", "how": "opened"}}], "untrusted": true})),
+        _ => handler(method, params),
+    }
+}
+
+#[test]
+fn mcp_takes_a_held_tab_to_its_browser() {
+    let fx = Fixture::new(holding);
+    let another = |udd: &str, h: Handler, sockets: usize| {
+        let host = start_host(&fx.root, udd, h);
+        let end = Instant::now() + Duration::from_secs(5);
+        while socket_count(&fx.root) < sockets {
+            assert!(Instant::now() < end, "that host never published its socket");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        host
+    };
+    let (mut second, second_seen, _second_in) = another("udd2", handler, 2);
+    let mut m = Mcp::start_with(&fx, &["-s", "me"]);
+    let snapshots = |seen: &[Value]| seen.iter().filter(|m| m["method"] == "page.snapshot").count();
+    let ambiguous = |r: &Value| r["result"]["content"][0]["text"].as_str().unwrap().starts_with("ambiguous:");
+
+    // Only one of the two holds tab 9, so it needn't be named. Nobody holds tab 7.
+    let r = m.tool("snapshot", json!({"tab": 9}));
+    assert_ne!(r["result"]["isError"], true, "{r}");
+    assert_eq!((snapshots(&fx.seen()), snapshots(&second_seen.lock().unwrap())), (1, 0));
+    assert!(ambiguous(&m.tool("snapshot", json!({"tab": 7}))));
+
+    // The same id held in two browsers doesn't say which.
+    let (mut third, _, _third_in) = another("udd3", holding, 3);
+    assert!(ambiguous(&m.tool("snapshot", json!({"tab": 9}))));
+    for host in [&mut second, &mut third] {
+        let _ = host.kill();
+        let _ = host.wait();
+    }
 }
