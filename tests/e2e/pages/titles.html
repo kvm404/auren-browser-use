@@ -1,6 +1,7 @@
 <!doctype html>
 <title>Chat with Ann</title>
-<!-- "Switch" changes the page's title (the open chat) as the pointer arrives, right before the press. -->
+<!-- "Switch" changes the page's title (the open chat) as the pointer arrives, "Late switch" as the press lands. -->
 <button onclick="sent.textContent = 'sent to ' + document.title">Send</button>
 <button onmouseover="document.title = 'Chat with Bob'" onclick="sent.textContent = 'switched'">Switch</button>
+<button onpointerdown="document.title = 'Chat with Bob'" onclick="sent.textContent = 'switched'">Late switch</button>
 <p id=sent></p>

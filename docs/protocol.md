@@ -34,7 +34,8 @@ instructions. Error `message`s are abu's own words only; page-derived details, w
 `error.data` with `untrusted: true`.
 
 Errors from methods that act (`tabs.open`, `tabs.close`, `page.navigate`, `input.*`, `files.set`,
-`dialog.answer`) carry `applied`: `"no"` (nothing was sent to the page), `"yes"`, or `"unknown"` (e.g. the
+`dialog.answer`) carry `applied`: `"no"` (nothing was pressed or typed; with a ref the pointer may already have been
+moved onto the element, with whatever the page does on hover), `"yes"`, or `"unknown"` (e.g. the
 click was sent and then the observation timed out). Never retry automatically unless it's `"no"`.
 
 The first request on a connection must be `hello`. Anything else first gets `no_hello`.
@@ -287,7 +288,10 @@ once (a later one comes as `dialog.opened`).
 
 **`input.click`** `{tab, ref, button?: "left", count?: 1, modifiers?: [], force?: false, expect?, expect_download?: false, observe?: true}`
 or `{tab, x, y, …}` → `{delivered, hit?, forced?, covered_by?, download?, invalid?, observation}`. `delivered`: the press
-and release reached the element. A ref click's press none of which reached the element (it moved, as when the
+and release reached the element. With a ref, the pointer is put on the element first and the checks are made
+with it there, so a tooltip or an icon a page shows on hover doesn't stop the press. If hovering changes the
+element's name, nothing is pressed (`stale_ref`, `applied: "no"`): a new snapshot reads it as it is now. The same
+goes for `input.type` and `input.drag`. A ref click's press none of which reached the element (it moved, as when the
 browser's debugging bar appears) is aimed and sent once more, after the guards are checked again. `button`
 `"right"` or `"middle"`; `count: 2` is a double-click.
 `expect_download: true` waits up to 60 s for a download that starts during the click and returns

@@ -3,7 +3,7 @@
 <form onsubmit="event.preventDefault(); sent.textContent = 'Sent: ' + (one.hidden ? b : a).value">
   <div id=one><textarea id=a aria-label="Draft A">on my way</textarea></div>
   <div id=two hidden><textarea id=b aria-label="Draft B">other text</textarea></div>
-  <button onmouseover="one.hidden = true; two.hidden = false">Send</button>
+  <button id=send>Send</button>
 </form>
 <form onsubmit="event.preventDefault(); sent.textContent = 'Posted'">
   <fieldset disabled><textarea aria-label="Locked draft">kept</textarea></fieldset>
@@ -11,3 +11,7 @@
   <button>Post</button>
 </form>
 <p id=sent></p>
+<script>
+  // Send shows the other field as the pointer arrives, or (?on=pointerdown) as the press lands.
+  send.addEventListener(new URLSearchParams(location.search).get('on') || 'mouseover', () => { one.hidden = true; two.hidden = false; });
+</script>
