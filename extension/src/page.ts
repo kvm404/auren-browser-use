@@ -346,6 +346,7 @@ export async function answer(tab: number, session: string, p: P) {
     throw e;
   }
   return acting(async (sent) => {
+    tabs.sentInput(tab); // answering is input as far as the page goes: what it opens now is the session's
     sent();
     return inTab(tab, async () => {
       await debug.attach(tab, session).catch(() => {}); // a "Leave site?" answered yes: the tab may be gone
