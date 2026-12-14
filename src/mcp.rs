@@ -128,7 +128,7 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
 fn schema(t: &Tool) -> Value {
     let mut props = t.props.as_object().cloned().unwrap_or_default();
     if t.name != "browsers" {
-        props.insert("browser".into(), json!({"type": "string", "description": "Which browser: a key from `browsers`, or \"brave\" or \"brave:Work\". Optional when only one is connected."}));
+        props.insert("browser".into(), json!({"type": "string", "description": "Which browser: a key from `browsers`, or \"brave\" or \"brave:Work\". Optional when only one is connected, or for a tab you hold."}));
     }
     json!({"type": "object", "properties": props, "required": t.required})
 }
@@ -217,26 +217,49 @@ impl Pool {
         Ok(self.conns.get_mut(key).unwrap())
     }
 
+    /// The one browser that holds `tab` for this session, when several are connected. Asked each time, not
+    /// remembered: a tab can have been let go since, and two browsers can use the same tab id.
+    fn holder(&mut self, tab: u64, events: &mut Vec<Value>) -> Option<String> {
+        let mut holders = vec![];
+        for host in connections() {
+            let list = self.request(&host.key, "tabs.list", json!({}), events).ok()?; // one can't say: don't guess
+            if list["tabs"].as_array()?.iter().any(|t| t["tab"] == tab && t["held"]["session"] == self.session.as_str()) {
+                holders.push(host.key);
+            }
+        }
+        (holders.len() == 1).then(|| holders.remove(0))
+    }
+
     /// The reply, and the events that arrived meanwhile.
     fn call(&mut self, browser: Option<&str>, method: &str, params: Value) -> (Result<Value, CallError>, Vec<Value>) {
-        let key = match self.key(browser) {
-            Ok(k) => k,
-            Err(e) => return (Err(e), vec![]),
-        };
+        let mut events = vec![];
+        let key = self.key(browser).or_else(|e| {
+            let tab = params["tab"].as_u64().filter(|_| browser.is_none() && e.code == "ambiguous");
+            tab.and_then(|t| self.holder(t, &mut events)).ok_or(e)
+        });
+        let result = key.and_then(|k| self.request(&k, method, params, &mut events));
+        (result, events)
+    }
+
+    /// One request on one connection; the events that arrived meanwhile are added to `events`.
+    fn request(&mut self, key: &str, method: &str, params: Value, events: &mut Vec<Value>) -> Result<Value, CallError> {
         for attempt in 0..2 {
-            let r = self.conn(&key).and_then(|c| c.call(method, params.clone()));
+            let r = self.conn(key).and_then(|c| c.call(method, params.clone()));
             match r {
                 Err(e) if e.code == "not_connected" || e.code == "timeout" => {
-                    self.conns.remove(&key);
+                    self.conns.remove(key);
                     // Back at once, so the host doesn't take the closed connection for the agent leaving.
-                    let _ = self.conn(&key);
+                    let _ = self.conn(key);
                     // Only a request that never left is safe to send again.
                     if attempt == 0 && e.applied.as_deref() == Some("no") {
                         continue;
                     }
-                    return (Err(e), vec![]);
+                    return Err(e);
                 }
-                r => return (r, self.conns.get_mut(&key).map(Conn::drain_events).unwrap_or_default()),
+                r => {
+                    events.extend(self.conns.get_mut(key).map(Conn::drain_events).unwrap_or_default());
+                    return r;
+                }
             }
         }
         unreachable!()
