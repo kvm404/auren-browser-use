@@ -6,7 +6,7 @@ import { AbuError, acting, fail } from "./errors";
 import * as cursor from "./cursor";
 import * as debug from "./debugger";
 import * as el from "./element";
-import { baseline, DEFAULT, observe, settle, take, watch } from "./observe";
+import { baseline, DEFAULT, observe, observes, settle, take, watch } from "./observe";
 import { allows } from "./policy";
 import { inTab } from "./queue";
 import * as refs from "./refs";
@@ -81,7 +81,7 @@ async function navGate(tab: number, session: string) {
 }
 
 export function navigate(tab: number, session: string, p: P) {
-  const action = navAction(p);
+  const action = navAction(p), look = observes(p);
   return acting(async (sent) => {
     const w = await watch(tab);
     const errors = tabs.netErrors();
@@ -107,7 +107,7 @@ export function navigate(tab: number, session: string, p: P) {
       }
       const settled = await settle(tab, w, expectNav);
       const outcome = await loadOutcome(tab, net ?? errors.of(tab));
-      return { ...(await page(tab)), ...outcome, observation: await observe(session, tab, settled), untrusted: true };
+      return { ...(await page(tab)), ...outcome, observation: look ? await observe(session, tab, settled) : null, untrusted: true };
     } finally {
       errors.stop();
     }
@@ -182,26 +182,45 @@ export async function snapshot(tab: number, session: string, p: P) {
   return out;
 }
 
+/** Between two reads of a waiting page, at least. */
+const POLL_MS = 250;
+
 /**
  * Waits (up to `seconds`, default 10, at most 60) until `text` shows in the page (`gone`: until it doesn't),
- * as a snapshot would show it. `met` says whether it did; the observation is what changed meanwhile.
+ * as a snapshot would show it. `met` says whether it did; the observation is what changed meanwhile. Without
+ * `text` it only waits, reading nothing until the time is up.
  */
 export async function wait(tab: number, session: string, p: P) {
-  if (typeof p.text !== "string" || !p.text.trim()) fail("bad_request", "page.wait needs text");
+  const text = p.text ?? undefined;
+  if (text !== undefined && (typeof text !== "string" || !text.trim())) fail("bad_request", "text must be some text");
+  if (text === undefined && p.gone === true) fail("bad_request", "gone needs text");
   const seconds = p.seconds ?? 10;
   if (typeof seconds !== "number" || !(seconds > 0 && seconds <= 60)) fail("bad_request", "seconds must be a number above 0 and at most 60");
+  const look = observes(p);
   const end = Date.now() + seconds * 1000;
   let met = false;
-  for (;;) {
+  if (text === undefined) {
     await el.gate(tab, session);
-    const snap = await read(tab, { interactive: false, max_chars: 100, find: p.text.trim() });
+    if ((await el.orDialog(tab, el.sleep(seconds * 1000))) === el.DIALOG) debug.blocked(tab);
+    await el.gate(tab, session); // what the page shows now may be another site
+    met = true;
+  }
+  while (text !== undefined) {
+    const from = Date.now();
+    await el.gate(tab, session);
+    const snap = await read(tab, { interactive: false, max_chars: 100, find: text.trim() });
     const seen = (snap?.found ?? 0) > 0;
     // gone needs the whole page looked through: a search that stopped early proves nothing
     if (snap && (p.gone === true ? !seen && !snap.truncated : seen)) met = true;
-    if (met || Date.now() >= end) break;
-    await el.sleep(250);
+    if (met) break;
+    // A slow page isn't read back to back, and no read is started that would run past the deadline: each takes
+    // about as long as the last, and the observation at the end is one more.
+    const took = Date.now() - from;
+    const next = Math.min(Date.now() + Math.max(POLL_MS, took), end - took * (look ? 2 : 1));
+    if (next <= Date.now()) break;
+    await el.sleep(next - Date.now());
   }
-  return { met, observation: await observe(session, tab, met), untrusted: true };
+  return { met, observation: look ? await observe(session, tab, met) : null, untrusted: true };
 }
 
 export async function inspect(tab: number, _session: string, p: P) {

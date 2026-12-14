@@ -248,6 +248,21 @@ class Page(unittest.TestCase):
         o = self.c.call("page.wait", tab=tab, text="Nothing here.")["observation"]
         self.assertEqual(o["kind"], "full")                                     # another document
 
+    def test_wait_without_text_only_waits(self):
+        tab, s = self.open("form.html")
+        start = time.monotonic()
+        r = self.c.call("page.wait", tab=tab, seconds=1.5)
+        self.assertGreaterEqual(time.monotonic() - start, 1.4)
+        self.assertEqual((r["met"], r["observation"]["kind"]), (True, "none"))
+        self.fails("bad_request", "page.wait", tab=tab, gone=True)
+
+    def test_observe_false_leaves_the_page_unread(self):
+        tab, _ = self.open("form.html")
+        r = self.c.call("page.navigate", tab=tab, url=self.b.url("newtab.html"), observe=False)
+        self.assertEqual((r["observation"], r["url"]), (None, self.b.url("newtab.html")))
+        r = self.c.call("page.wait", tab=tab, text="no such words", seconds=1, observe=False)
+        self.assertEqual((r["met"], r["observation"]), (False, None))
+
     # --- typing ---
 
     def test_type_checks(self):

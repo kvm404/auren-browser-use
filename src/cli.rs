@@ -101,10 +101,10 @@ pub enum Cmd {
         #[arg(long)]
         r#ref: Option<String>,
     },
-    /// Wait until some text shows on the page (exit 1 if it doesn't in time).
+    /// Wait until some text shows on the page (exit 1 if it doesn't in time), or without text just wait.
     Wait {
         tab: u64,
-        text: String,
+        text: Option<String>,
         /// Wait for the text to go away instead
         #[arg(long)]
         gone: bool,

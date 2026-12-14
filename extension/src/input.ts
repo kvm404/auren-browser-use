@@ -8,7 +8,7 @@ import * as cursor from "./cursor";
 import { cdp, chooser, dropChooser, onCdpEvent } from "./debugger";
 import * as el from "./element";
 import { sentInput } from "./tabs";
-import { observe, settle, watch, type Watch } from "./observe";
+import { observe, observes, settle, watch, type Watch } from "./observe";
 import { shortUrl, stuck } from "./events";
 
 type P = Record<string, any>;
@@ -30,12 +30,6 @@ async function finish<T extends object>(tab: number, session: string, w: Watch, 
   const settled = look && (await settle(tab, w, expectNav));
   const invalid = submit && !w.nav ? await invalidFields(tab, submit) : null;
   return { ...result, ...(invalid ? { invalid } : {}), observation: look ? await observe(session, tab, settled) : null, untrusted: true };
-}
-
-/** The `observe` parameter of input.click, input.type and input.press: false for a caller that reads for itself. */
-function observes(p: P): boolean {
-  if (p.observe !== undefined && typeof p.observe !== "boolean") fail("bad_request", "observe must be true or false");
-  return p.observe !== false;
 }
 
 /**

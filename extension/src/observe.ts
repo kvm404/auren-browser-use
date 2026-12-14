@@ -4,6 +4,7 @@
  */
 import { cdp, generation, onCdpEvent, openDialog } from "./debugger";
 import { frames, inFrame, mainFrame, navigated, sleep } from "./element";
+import { fail } from "./errors";
 import { allows } from "./policy";
 import * as refs from "./refs";
 import * as snapshot from "./snapshot";
@@ -21,6 +22,12 @@ chrome.tabs.onRemoved.addListener((tab) => {
   for (const k of baselines.keys()) if (k.endsWith(`|${tab}`)) baselines.delete(k);
   refs.forget(tab);
 });
+
+/** The `observe` parameter of the methods that return what changed: false for a caller that reads for itself. */
+export function observes(p: { observe?: unknown }): boolean {
+  if (p.observe !== undefined && typeof p.observe !== "boolean") fail("bad_request", "observe must be true or false");
+  return p.observe !== false;
+}
 
 /** A snapshot that becomes the session's baseline for the tab. */
 export async function take(session: string, tab: number, opts: snapshot.Options) {
