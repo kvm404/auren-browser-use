@@ -114,7 +114,7 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
         t("select", "input.select", "Choose options of a select element by value or label. If none matches, the error lists the options there are.", json!({"tab": tab(), "ref": r(), "values": {"type": "array", "items": {"type": "string"}}, "expect": expect()}), &["tab", "ref", "values"]),
         t("hover", "input.hover", hover_desc, hover, hover_req),
         t("drag", "input.drag", drag_desc, drag, &["tab", "ref"]),
-        t("screenshot", "page.screenshot", "Screenshot of the viewport as a PNG image.", json!({"tab": tab(), "labels": b("Draw each ref of the last snapshot on the image")}), &["tab"]),
+        t("screenshot", "page.screenshot", "Screenshot of the viewport as a PNG image. One image pixel is one CSS pixel: a position read off it is the x, y that click, hover and scroll take.", json!({"tab": tab(), "labels": b("Draw each ref of the last snapshot on the image")}), &["tab"]),
         t("dialog", "dialog.answer", "Answer a JavaScript dialog (the id comes from a dialog_open error or event).", json!({"tab": tab(), "dialog": s("Dialog id"), "accept": b("Accept (true) or dismiss"), "text": s("Text for a prompt (accepting without it keeps the prompt's default)")}), &["tab", "dialog", "accept"]),
         t("upload", "files.set", "Set files on a file input (ref) or a file chooser (chooser). Paths must be absolute and in the allowed folders.", json!({"tab": tab(), "ref": r(), "chooser": s("Chooser id from a filechooser event"), "paths": {"type": "array", "items": {"type": "string"}}}), &["tab", "paths"]),
         t("downloads", "downloads.list", "List the downloads that started while an agent was working (newest 20).", json!({"since": {"type": "integer", "description": "Unix seconds"}}), &[]),
@@ -306,7 +306,12 @@ fn call_tool(pool: &mut Pool, tool: &Tool, args: &Value) -> Value {
     let mut out = match result {
         Err(e) => error_result(&e),
         Ok(r) if tool.name == "screenshot" && r["data"].is_string() => {
-            json!({"content": [{"type": "image", "data": r["data"], "mimeType": r["mime"].as_str().unwrap_or("image/png")}]})
+            let mut v = json!({"content": [{"type": "image", "data": r["data"], "mimeType": r["mime"].as_str().unwrap_or("image/png")}]});
+            if let Some(k) = r["scale"].as_f64() {
+                let note = format!("This window is too wide to send at full size: divide a position read off the image by {k:.4} before click, hover or scroll.");
+                v["content"].as_array_mut().unwrap().push(json!({"type": "text", "text": note}));
+            }
+            v
         }
         Ok(r) => content(wrap_untrusted(&render(tool.method, &r)), false),
     };
