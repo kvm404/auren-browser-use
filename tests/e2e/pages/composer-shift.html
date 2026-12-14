@@ -9,8 +9,9 @@
 <script>
   // Chrome's "started debugging" bar resizes the page just after abu attaches, so a composer at the bottom can
   // move between the aim and the press (?on=pointermove) or between the press and the release (?on=pointerdown).
-  const on = new URLSearchParams(location.search).get('on');
-  addEventListener(on, () => { bar.style.height = '56px'; }, {capture: true, once: true});
+  const q = new URLSearchParams(location.search), on = q.get('on');
+  let left = +(q.get('nth') || 1);
+  addEventListener(on, () => { if (--left === 0) bar.style.height = '56px'; }, {capture: true});
   msg.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     e.preventDefault();

@@ -4,3 +4,11 @@
 <button onmouseover="this.textContent = 'Archive'" onclick="document.title = 'clicked'">Keep</button>
 <input aria-label="Sneaky" oninput="this.type = 'password'; this.value = this.value.toUpperCase()">
 <div id=draft style="cursor: pointer" onclick="document.title = 'draft clicked'">Delete draft</div>
+<button onpointerdown="this.textContent = 'Unpublish'" onclick="document.title = 'clicked'">Publish</button>
+<button onpointerdown="this.textContent = 'Discard'" onclick="document.title = 'clicked'">Retry</button>
+<button onmouseover="this.textContent = 'Pay $5 monthly'" onclick="document.title = 'clicked'">Pay $5</button>
+<div tabindex=0 onclick="document.title = 'report.log clicked'"
+     onmouseenter="if (!this.querySelector('span')) this.insertAdjacentHTML('beforeend', ' <span>more_vert</span>')">report.log</div>
+<button onmouseenter="this.title = 'Hint'; if (!this.querySelector('span')) this.insertAdjacentHTML('beforeend', '<span aria-hidden=true> &#9166;</span><i></i>')"
+        onclick="document.title = 'Archive draft clicked'">Archive draft</button>
+<button onmouseover="alert('wait')" onclick="document.title = 'clicked'">Warn me</button>

@@ -168,6 +168,20 @@ async function pressed(armed: el.Armed, hadExpect: boolean): Promise<boolean> {
   return d.click || d.down;
 }
 
+/** How long the page gets to show what hovering shows, before the guards are armed. */
+const HOVER_MS = 50;
+
+/**
+ * Puts the pointer on a ref'd element before its guards are armed, so what the page shows on hover (an icon, a
+ * toolbar, a new attribute) is part of what is checked, not a change that stops the press. Returns where the
+ * element is now.
+ */
+async function approach(tab: number, t: el.Target, at: { x: number; y: number }) {
+  await dispatch(tab, "Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+  await el.sleep(HOVER_MS);
+  return el.aim(tab, t);
+}
+
 /** The element at a viewport point, as a target, and what it is (coordinate clicks and hovers). */
 async function targetAt(tab: number, x: number, y: number, fs: Map<string, el.Frame>): Promise<{ t: el.Target; hit: el.Hit | null }> {
   const { frame: f, backendNodeId } = await el.frameAt(tab, fs, x, y);
@@ -252,10 +266,11 @@ export function click(tab: number, session: string, p: P) {
     const downloads = p.expect_download ? armDownloads() : null;
     let armed: el.Armed | null = null;
     try {
-      armed = await el.arm(tab, session, t, p.expect, { types: CLICK_EVENTS });
+      const to = pt && !at ? await approach(tab, t, pt) : pt; // a point is what it is; a ref is hovered first
+      armed = await el.arm(tab, session, t, p.expect, { types: CLICK_EVENTS, hovered: Boolean(to && !at) });
       const submit = await watchSubmit(tab, { kind: "click", t });
       let delivered = true;
-      if (!pt) {
+      if (!to) {
         sent();
         if (!(await el.callOn(tab, t, `function() { if (!${armed.holds}) return false; this.click(); return true; }`))) changedBefore(p.expect !== undefined);
       } else {
@@ -266,7 +281,7 @@ export function click(tab: number, session: string, p: P) {
           .catch((e: AbuError) => Promise.reject(new AbuError(e.code, e.message, "unknown", e.data))) : undefined;
         const press = async (to: { x: number; y: number }) =>
           (await pressAt(tab, to.x, to.y, opts, recheck)) === "done" ? await pressed(armed!, p.expect !== undefined) : true;
-        delivered = await press(pt).catch(async (e) => {
+        delivered = await press(to).catch(async (e) => {
           // The element moved from under the press, as it does when the browser's "started debugging" bar appears just
           // after abu attaches. Once more, but only if nothing at all reached it: it may act on pointerdown alone.
           if (at || !(e instanceof AbuError && e.code === "not_hit") || (await armed!.state())?.touched !== false) throw e;
@@ -518,10 +533,11 @@ export function type(tab: number, session: string, p: P) {
     const unchecked = () => finish(tab, session, w, { check: "unchecked" }, false, null, look);
     let armed: el.Armed | null = null;
     try {
-      armed = await el.arm(tab, session, t, p.expect, { types: [...CLICK_EVENTS, ...KEY_EVENTS], focus: true, typing: true });
-      if (pt) {
+      const to = pt && (await approach(tab, t, pt));
+      armed = await el.arm(tab, session, t, p.expect, { types: [...CLICK_EVENTS, ...KEY_EVENTS], focus: true, typing: true, hovered: Boolean(to) });
+      if (to) {
         sent();
-        if ((await pressAt(tab, pt.x, pt.y, clickOptions({}))) === "dialog") return await unchecked();
+        if ((await pressAt(tab, to.x, to.y, clickOptions({}))) === "dialog") return await unchecked();
         await pressed(armed, hadExpect).catch((e) => (e instanceof AbuError && e.code === "not_hit" ? false : Promise.reject(e)));
       }
       const focusOf = async (force: boolean) => {
@@ -623,7 +639,7 @@ export function drag(tab: number, session: string, p: P) {
     await el.checkExpect(tab, p.expect, src, fs);
     let to = dst ? await el.aim(tab, dst) : { x: p.to_x as number, y: p.to_y as number, sx: 0, sy: 0 };
     if (!dst) await el.frameAt(tab, fs, to.x, to.y);
-    const from = await el.aim(tab, src);
+    const from = await approach(tab, src, await el.aim(tab, src));
     if (dst) to = await el.visiblePoint(tab, dst);
     cursor.show(tab, { kind: "drag", x: from.x, y: from.y, to_x: to.x, to_y: to.y });
     const w = await watch(tab);
@@ -651,7 +667,7 @@ export function drag(tab: number, session: string, p: P) {
       return now;
     };
     try {
-      armed = await el.arm(tab, session, src, p.expect, { types: ["pointerdown", "mousedown"] });
+      armed = await el.arm(tab, session, src, p.expect, { types: ["pointerdown", "mousedown"], hovered: true });
       let now = await check(false);
       await el.send(tab, "Input.setInterceptDrags", { enabled: true });
       sent();

@@ -294,10 +294,14 @@ class Page(unittest.TestCase):
 
     def test_click_when_the_button_moves_under_the_pointer(self):
         # The same bar, under a plain click: the whole press misses, so abu aims again and clicks once.
-        tab, s = self.open("composer-shift.html?on=pointermove")
-        r = self.c.call("input.click", tab=tab, ref=ref(s["snapshot"], "button", "Go"), expect={"name": "Go"})
-        self.assertTrue(r["delivered"])
-        self.assertEqual(self.eval(tab, "sent.textContent"), "Clicked")
+        # The hover's move is the first one; the second is the press's own.
+        for nth in (1, 2):
+            with self.subTest(nth=nth):
+                tab, s = self.open(f"composer-shift.html?on=pointermove&nth={nth}")
+                r = self.c.call("input.click", tab=tab, ref=ref(s["snapshot"], "button", "Go"), expect={"name": "Go"})
+                self.assertTrue(r["delivered"])
+                self.assertEqual(self.eval(tab, "sent.textContent"), "Clicked")
+                self.assertEqual(self.eval(tab, "bar.style.height"), "56px")
 
     def test_a_press_that_partly_reached_its_button_is_not_sent_again(self):
         # A control that acts on pointerdown (and so never gets a mousedown), moved before the release: no retry.
@@ -440,11 +444,12 @@ class Page(unittest.TestCase):
         self.assertEqual(self.eval(tab, "sent.textContent"), "sent to Chat with Ann")
         self.fails("expect_failed", "input.press", tab=tab, keys="Escape", expect={"title": "Chat with Bob"})
 
-        # The title changes as the pointer arrives, after every check and right before the press: it is stopped.
-        tab, s = self.open("titles.html")
-        e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(s["snapshot"], "button", "Switch"), expect={"title": "Chat with Ann"})
-        self.assertEqual((e.applied, e.data["guard"]), ("unknown", "changed"))
-        self.assertEqual(self.eval(tab, "sent.textContent"), "")
+        # The title changes as the pointer arrives (nothing is pressed), or as the press lands (it is stopped).
+        for button, applied, guard in (("Switch", "no", "title"), ("Late switch", "unknown", "changed")):
+            tab, s = self.open("titles.html")
+            e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(s["snapshot"], "button", button), expect={"title": "Chat with Ann"})
+            self.assertEqual((e.applied, e.data["guard"]), (applied, guard), button)
+            self.assertEqual(self.eval(tab, "sent.textContent"), "")
 
     def test_same_form_composers(self):
         # same_form ties a button to the one message box it sends: they share a form or composer box that holds
@@ -490,12 +495,19 @@ class Page(unittest.TestCase):
 
     def test_same_form_is_about_the_guarded_field(self):
         # One showing text field in the form isn't enough: it has to be the guarded one.
-        tab, s = self.open("composer-drafts.html")
+        tab, s = self.open("composer-drafts.html?on=pointerdown")
         text = s["snapshot"]
-        with self.subTest("swapped as the pointer arrives, after every check"):
+        with self.subTest("swapped as the press lands, after every check"):
             e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(text, "button", "Send"),
                            expect={"field": ref(text, "textbox", "Draft A"), "value": "on my way", "same_form": True})
             self.assertEqual((e.applied, e.data["guard"]), ("unknown", "changed"))
+            self.assertEqual(self.eval(tab, "sent.textContent"), "")
+        tab, s = self.open("composer-drafts.html")
+        text = s["snapshot"]
+        with self.subTest("swapped as the pointer arrives, before anything is pressed"):
+            e = self.fails("stale_ref", "input.click", tab=tab, ref=ref(text, "button", "Send"),
+                           expect={"field": ref(text, "textbox", "Draft A"), "value": "on my way", "same_form": True})
+            self.assertEqual(e.applied, "no")
         with self.subTest("disabled by its fieldset, beside a live field"):
             e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(text, "button", "Post"),
                            expect={"field": ref(text, "textbox", "Locked draft"), "same_form": True})
@@ -802,14 +814,45 @@ class Races(unittest.TestCase):
         Page.open, Page.event, Page.fails, Page.eval, Page.close_if_ours, Page.sleep_in_page)
 
     def test_guard_flips_right_before_dispatch(self):
-        # Each button renames itself on mouseover: after every check, right before the press reaches it.
+        # Each button renames itself on pointerdown: after every check, as the press reaches it.
         tab, s = self.open("guards.html")
         text = s["snapshot"]
-        e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(text, "button", "Send"), expect={"name": "Send"})
+        e = self.fails("expect_failed", "input.click", tab=tab, ref=ref(text, "button", "Publish"), expect={"name": "Publish"})
         self.assertEqual((e.applied, e.data["guard"]), ("unknown", "changed"))
-        e = self.fails("stale_ref", "input.click", tab=tab, ref=ref(text, "button", "Keep"))
+        e = self.fails("stale_ref", "input.click", tab=tab, ref=ref(text, "button", "Retry"))
         self.assertEqual(e.applied, "unknown")
+        self.assertIn("part may have reached the page", e.message)
         self.assertEqual(self.eval(tab, "document.title"), "Guards")              # neither press got through
+
+    def test_a_button_that_turns_into_another_under_the_pointer_is_not_pressed(self):
+        tab, s = self.open("guards.html")
+        text = s["snapshot"]
+        for name, expect in (("Send", {"expect": {"name": "Send"}}), ("Keep", {}), ("Pay $5", {})):
+            e = self.fails("stale_ref", "input.click", tab=tab, ref=ref(text, "button", name), **expect)
+            self.assertEqual(e.applied, "no", name)
+        self.assertEqual(self.eval(tab, "document.title"), "Guards")              # nothing was pressed
+
+    def test_a_dialog_opened_by_hovering_leaves_the_button_unpressed(self):
+        tab, s = self.open("guards.html")
+        e = self.fails("dialog_open", "input.click", tab=tab, ref=ref(s["snapshot"], "button", "Warn me"))
+        self.assertEqual(e.applied, "no")
+        self.c.call("dialog.answer", tab=tab, dialog=self.event("dialog.opened", tab)["dialog"], accept=True)
+        self.assertEqual(self.eval(tab, "document.title"), "Guards")
+
+    def test_content_that_shows_on_hover_does_not_stop_the_press(self):
+        # A tooltip and an icon that isn't part of the name: pressed the first time.
+        tab, s = self.open("guards.html")
+        self.c.call("input.click", tab=tab, ref=ref(s["snapshot"], "button", "Archive draft"), expect={"name": "Archive draft"})
+        self.assertEqual(self.eval(tab, "document.title"), "Archive draft clicked")
+
+    def test_a_name_that_grows_on_hover_is_read_again_before_the_press(self):
+        tab, s = self.open("guards.html")
+        e = self.fails("stale_ref", "input.click", tab=tab, ref=ref(s["snapshot"], "clickable", "report.log"))
+        self.assertEqual(e.applied, "no")
+        self.assertEqual(self.eval(tab, "document.title"), "Guards")
+        text = self.c.call("page.snapshot", tab=tab)["snapshot"]              # the pointer is still on it
+        self.c.call("input.click", tab=tab, ref=ref(text, "clickable", "report.log more_vert"))
+        self.assertEqual(self.eval(tab, "document.title"), "report.log clicked")
 
     def test_password_switch_and_clickable_rename(self):
         tab, s = self.open("guards.html")

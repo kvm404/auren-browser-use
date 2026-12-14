@@ -409,8 +409,9 @@ export interface Armed {
 /**
  * Right before input: the gate, then the guards armed in the page (checked there, and re-checked on every
  * event that reaches it), then the target's role and name re-read. Fails closed: nothing armed, nothing sent.
+ * `hovered`: the pointer was put on the target first, which the error for a changed name says.
  */
-export async function arm(tab: number, session: string, t: Target, expect: Expect | undefined, o: { types: string[]; focus?: boolean; typing?: boolean }): Promise<Armed> {
+export async function arm(tab: number, session: string, t: Target, expect: Expect | undefined, o: { types: string[]; focus?: boolean; typing?: boolean; hovered?: boolean }): Promise<Armed> {
   const fs = await gate(tab, session, t);
   if (expect !== undefined && (typeof expect !== "object" || expect === null)) fail("bad_request", "expect must be an object");
   if (expect?.url !== undefined && (await chrome.tabs.get(tab)).url !== expect.url) guard("url", "the tab's URL isn't the expected one");
@@ -452,7 +453,11 @@ export async function arm(tab: number, session: string, t: Target, expect: Expec
       const ax = await send(tab, "Accessibility.getPartialAXTree", { backendNodeId: t.backendNodeId, fetchRelatives: false }).catch(() => null);
       const n = ax?.nodes?.find((x: any) => x.backendDOMNodeId === t.backendNodeId);
       const name = n ? await shownName(tab, t, n) : null;
-      if (!n || (n.role?.value ?? "") !== t.role || name !== t.name) stale();
+      if (name === null || (n.role?.value ?? "") !== t.role) stale();
+      if (name !== t.name) {
+        if (o.hovered) fail("stale_ref", "the element's name changed as the pointer reached it, so nothing was pressed: take a new snapshot");
+        stale();
+      }
       if (expect?.name !== undefined && name !== expect.name) guard("name", "the element's name isn't the expected one", name);
     }
   } catch (e) {
@@ -465,8 +470,9 @@ export async function arm(tab: number, session: string, t: Target, expect: Expec
 /** After input: the watch says the target changed under it, or the input went elsewhere. */
 export function delivered(d: Delivery | null, hadExpect: boolean) {
   if (d?.changed) {
-    if (hadExpect) guard("changed", "the element or the guarded field changed right before the input; it was stopped", undefined, "unknown");
-    fail("stale_ref", "the element changed right before the input; it was stopped: take a new snapshot", "unknown");
+    const rest = "so the rest of it was stopped; part may have reached the page: check what it did before trying again";
+    if (hadExpect) guard("changed", `the element or the guarded field changed while the input was being sent, ${rest}`, undefined, "unknown");
+    fail("stale_ref", `the element changed while the input was being sent, ${rest}`, "unknown");
   }
 }
 

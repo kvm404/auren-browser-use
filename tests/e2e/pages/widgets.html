@@ -26,11 +26,12 @@
     b.onclick = (e) => log.push(mode + ":" + e.isTrusted);
     document.getElementById(mode).attachShadow({ mode }).append(b);
   }
-  // In a closed root: the button hides as the pointer arrives, and a decoy takes the press.
+  // In a closed root: the button hides as the press's own move arrives (the hover's is the first), and a decoy takes it.
   const root = document.getElementById("swap").attachShadow({ mode: "closed" });
   root.innerHTML = '<div style="position:relative"><button id=decoy style="position:absolute;inset:0">decoy</button><button id=target style="position:relative">swap button</button></div>';
   const target = root.getElementById("target");
-  target.addEventListener("mousemove", () => (target.style.visibility = "hidden"));
+  let moves = 0;
+  target.addEventListener("mousemove", () => { if (++moves > 1) target.style.visibility = "hidden"; });
   target.onclick = () => log.push("swap:target");
   root.getElementById("decoy").onclick = () => log.push("swap:decoy");
   document.getElementById("swap").addEventListener("pointerdown", () => log.push("swap:host"), true);   // capture, on the host
