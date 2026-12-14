@@ -119,9 +119,10 @@ removes them on exit only if they are still its own (same inode, same instance i
   waits for the session's requests still running, then detaches and releases each tab in one queue step.
   Limit: if the host itself dies inside the grace, nobody sends `session.end`; those holds stay until the
   browser restarts (the tabs remain open and usable).
-- A tab opened by a page in a tab the session holds (a `target=_blank` link, `window.open`) is held as
-  `claimed` by the same session, and a `tab.opened` event says so: the session can work in it, but a page
-  made it (maybe the user's own), not `tabs.open`, so it is never closed (decision 0010).
+- A tab opened by a page in a held tab within 5 s of the session's input to that tab (a `target=_blank`
+  link, `window.open`) is held as `claimed` by the same session, and a `tab.opened` event says so: the
+  session can work in it, but a page made it (maybe the user's own), not `tabs.open`, so it is never closed
+  (decision 0010). Without that input it stays the user's (decision 0012).
 - Tab groups: every tab a session opens or claims goes into a Chrome tab group in its window, titled by the
   `group` argument or by default the session name without its suffix (`--no-group` / `group: false` opts out).
   A tab in a group of the user's own (one abu neither made nor joined) is never moved out of it, whether claimed,

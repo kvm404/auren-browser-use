@@ -667,7 +667,22 @@ class BlockedDocuments(unittest.TestCase):
     def tearDownClass(cls):
         cls.b.__exit__(None, None, None)
 
-    event, fails, close_if_ours = Page.event, Page.fails, Page.close_if_ours
+    open, event, fails, eval, close_if_ours = Page.open, Page.event, Page.fails, Page.eval, Page.close_if_ours
+
+    def test_a_tab_opened_without_the_agents_input_stays_the_users(self):
+        # A held tab's page opens one by itself (as a timer would, or the user's own click in that tab).
+        tab, _ = self.open("newtab.html")
+        before = {t["tab"] for t in self.c.call("tabs.list")["tabs"]}
+        self.eval(tab, "window.open('blank.html'); 1")
+        end = time.monotonic() + 10
+        while not (new := [t["tab"] for t in self.c.call("tabs.list")["tabs"] if t["tab"] not in before]):
+            self.assertLess(time.monotonic(), end, "no tab opened")
+            time.sleep(0.05)
+        time.sleep(0.5)                                                           # adopting it, if it were going to
+        self.assertIsNone(next(t for t in self.c.call("tabs.list")["tabs"] if t["tab"] == new[0])["held"])
+        self.c.call("tabs.claim", tab=new[0])
+        self.eval(new[0], "setTimeout(() => window.close(), 50); 1")
+        self.event("tab.closed", new[0])
 
     def test_about_blank_popup_with_blocked_origin(self):
         # The opener moves itself to the blocked host, then fills an about:blank popup through the DOM: the popup's

@@ -65,7 +65,8 @@ abu end-turn                             # detach the debugger so the "started d
 
 Tabs belong to a **session** (`-s`, default `cli`): a session can act only in tabs it opened or claimed
 (`abu claim <tab>`, which also works for tabs in app windows), and it can close only tabs it opened itself
-(`abu open`). A tab a page opens (a `target=_blank` link, a popup) is held as claimed: usable, never closed.
+(`abu open`). A tab a page opens right after the agent's click or key (a `target=_blank` link, a popup) is held as
+claimed: usable, never closed. Any other stays the user's.
 abu never closes a user's tab. `abu open` and an agent's `open` reuse a tab already showing the URL, one of
 yours too (claiming it); a socket client's `tabs.open` only touches your tabs when it says `claim: true`.
 Each agent's `abu mcp` gets a session of its own (like `claude-code-3f9a1c07`),

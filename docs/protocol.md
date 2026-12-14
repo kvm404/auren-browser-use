@@ -103,7 +103,7 @@ not wipe a Cancel the user pressed a moment before it, when the client hasn't ye
 **`tabs.list`** → `{tabs: [{tab, window, window_type, active, url, title, held}], untrusted: true}`
 - every tab in every window; `window_type` is `normal`, `app` or `popup`;
 - `held`: `null`, or `{session, how: "opened" | "claimed"}`. `opened`: made by `tabs.open`. `claimed`: taken
-  with `tabs.claim`, or opened by a page in a tab the session holds (`tab.opened`).
+  with `tabs.claim`, or opened by a page in a held tab right after the session's input to it (`tab.opened`).
 
 **`tabs.open`** `{url, active?: false, group?, new_tab?: false, new_window?: false, claim?: false}` →
 `{tab, url, title, group, new_window, focus_may_move, reused?, loading?, net_error?, untrusted: true}`.
@@ -388,7 +388,7 @@ warning or a save dialog waiting for the user); `input.click`'s `download` gets 
 |---|---|
 | `page.navigated` | `{tab, url, same_document}`: the top frame committed (`same_document` for history API changes) |
 | `page.loaded` | `{tab, url, title}`: the top frame finished loading |
-| `tab.opened` | `{tab, opener, url}`: a page in a held tab opened this one; now held as `claimed`: usable, never closed ([decision 0010](decisions/0010-page-opened-tabs-are-claimed.md)) |
+| `tab.opened` | `{tab, opener, url}`: a page in a held tab opened this one within 5 s of the session's input to it; now held as `claimed`: usable, never closed ([decision 0010](decisions/0010-page-opened-tabs-are-claimed.md), [0012](decisions/0012-page-opened-tabs-need-recent-input.md)). A tab opened without that input stays the user's |
 | `tab.closed` | `{tab}` |
 | `tab.released` | `{tab, by: "user"}`: the user took the tab back from the extension's popup; the session no longer holds it. Sent before any reply that shows the tab unheld |
 | `dialog.opened` | `{tab, dialog, type: "alert" \| "confirm" \| "prompt" \| "beforeunload", message, default}` |

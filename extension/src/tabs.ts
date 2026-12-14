@@ -42,7 +42,13 @@ export function load(): Promise<void> {
 }
 
 const save = () => (badge(), chrome.storage.session.set({ holds: Object.fromEntries(holds), groups, returned, ours }));
-const letGoOf = (tab: number, session: string) => { (returned[tab] ??= []).includes(session) || returned[tab].push(session); };
+/** When abu last sent a tab input that lets its page open another: a click, a key, a drag or a dialog answer. */
+const inputAt = new Map<number, number>();
+
+const letGoOf = (tab: number, session: string) => {
+  inputAt.delete(tab); // that input was this hold's: the next holder's tabs aren't judged by it
+  (returned[tab] ??= []).includes(session) || returned[tab].push(session);
+};
 
 /** The toolbar icon counts the tabs agents hold, in the cursor's cobalt; no badge when they hold none. */
 export function badge() {
@@ -440,14 +446,21 @@ export async function activate(session: string, tab: number) {
   return {};
 }
 
-/** Page-opened tabs (target=_blank, window.open, noopener too) go to whoever holds the tab that opened them, as
- * `claimed`: usable, but abu didn't open them (a page did, maybe the user's own), so they are never closed.
+/** Chrome's own limit on that: an input lets a page open a tab for 5 s. */
+const ACTIVATION_MS = 5_000;
+export const sentInput = (tab: number) => void inputAt.set(tab, Date.now());
+
+/** A tab a page opened (target=_blank, window.open, noopener too) goes to the session holding the opener, as
+ * `claimed`, when that session's input just reached the opener (decision 0012): usable, but abu didn't open it
+ * (a page did, maybe the user's own), so it is never closed. Any other stays the user's: their own click in a
+ * tab a session holds, or a page opening a tab by itself.
  * The source comes from webNavigation: `tabs.onCreated`'s `openerTabId` is a tab-strip hint that can name the
  * active tab instead of the one whose page opened the new tab, which would hand the tab to the wrong session. */
 async function adopt(tab: number, opener: number, url: string) {
+  const ours = Date.now() - (inputAt.get(opener) ?? -Infinity) <= ACTIVATION_MS; // judged as the tab appears
   await load();
   const h = holds.get(opener);
-  if (!h || holds.has(tab)) return;
+  if (!ours || !h || holds.has(tab)) return;
   const title = h.group === false ? false : (h.group ?? groupTitle(h.session));
   holds.set(tab, { session: h.session, how: "claimed", group: title });
   await save();
@@ -458,6 +471,7 @@ async function adopt(tab: number, opener: number, url: string) {
 export function watch() {
   chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => adopt(d.tabId, d.sourceTabId, d.url));
   chrome.tabs.onRemoved.addListener(async (tab) => {
+    inputAt.delete(tab);
     await load();
     const h = holds.get(tab);
     if (!h && !returned[tab]) return;

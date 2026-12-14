@@ -7,6 +7,7 @@ import { AbuError, acting, fail } from "./errors";
 import * as cursor from "./cursor";
 import { cdp, chooser, dropChooser, onCdpEvent } from "./debugger";
 import * as el from "./element";
+import { sentInput } from "./tabs";
 import { observe, settle, watch, type Watch } from "./observe";
 import { shortUrl, stuck } from "./events";
 
@@ -16,6 +17,10 @@ type P = Record<string, any>;
 async function dispatch(tab: number, method: string, params: object): Promise<boolean> {
   return (await el.orDialog(tab, cdp(tab, method, params))) !== el.DIALOG;
 }
+
+/** acting(), for input that lets a page open a tab (tabs.ts): what it opens right after is the session's. */
+const activating = <T>(tab: number, work: (sent: () => void) => Promise<T>) =>
+  acting((sent) => work(() => (sentInput(tab), sent())));
 
 /**
  * `submit`: the form the action may have sent; if the page stayed put, the fields that kept it back are reported.
@@ -227,7 +232,7 @@ export function click(tab: number, session: string, p: P) {
   if ((force || p.strategy === "script") && (opts.button !== "left" || opts.count !== 1 || opts.modifiers)) {
     fail("bad_request", "a forced click is one left click without modifiers");
   }
-  return acting(async (sent) => {
+  return activating(tab, async (sent) => {
     const fs = await el.frames(tab);
     const pointed = at ? await targetAt(tab, at.x, at.y, fs) : null;
     const t = pointed ? pointed.t : await el.resolve(tab, p.ref, fs);
@@ -363,7 +368,7 @@ async function keysLanded(armed: el.Armed, hadExpect: boolean) {
 
 export function press(tab: number, session: string, p: P) {
   const k = parseKeys(p.keys), look = observes(p);
-  return acting(async (sent) => {
+  return activating(tab, async (sent) => {
     const fs = await el.frames(tab);
     let t: el.Target | null = null;
     if (p.ref !== undefined) {
@@ -499,7 +504,7 @@ export function type(tab: number, session: string, p: P) {
   if (typeof p.text !== "string") fail("bad_request", "input.type needs text");
   const text: string = p.text, replace = p.replace !== false, submit = p.submit === true;
   const hadExpect = p.expect !== undefined, look = observes(p);
-  return acting(async (sent) => {
+  return activating(tab, async (sent) => {
     const fs = await el.frames(tab);
     const t = await el.resolve(tab, p.ref, fs);
     await el.checkExpect(tab, p.expect, t, fs);
@@ -577,6 +582,7 @@ export function type(tab: number, session: string, p: P) {
         })().catch(unpressed);
         try {
           form = await watchSubmit(tab, { kind: "field", t });
+          sent(); // the Enter: the 5 s for what it opens start here
           if (await pressKey(tab, parseKeys("Enter"))) {
             try {
               await keysLanded(armed, hadExpect);
@@ -610,7 +616,7 @@ export function drag(tab: number, session: string, p: P) {
   const byPoint = p.to === undefined && pointOf(p, "to_x", "to_y") !== null;
   if (!byPoint && p.to === undefined) fail("bad_request", "input.drag needs to (a ref) or to_x and to_y");
   const hadExpect = p.expect !== undefined;
-  return acting(async (sent) => {
+  return activating(tab, async (sent) => {
     const fs = await el.frames(tab);
     const src = await el.resolve(tab, p.ref, fs);
     const dst = byPoint ? null : await el.resolve(tab, p.to, fs);
