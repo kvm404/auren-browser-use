@@ -269,14 +269,15 @@ async function extract(tab: number, opts: Options): Promise<Snapshot | null> {
   const top = opts.scope ? fs.get(opts.scope.frameId) : main;
   if (top && trees.has(top.id)) walkFrame(top, 0);
 
-  // A nameless clickable (or draggable, focusable) is named by its text, read the way an action re-reads it (element.shownName).
-  for (const l of lines.filter((x) => refs.TEXT_NAMED.has(x.shown ?? "") && x.mint).slice(0, 300)) {
+  // A nameless clickable (or draggable, focusable) is named by its text, read the way an action re-reads it
+  // (element.shownName). Asked all at once: one by one each answer takes some 16 ms, seconds on an app page.
+  await Promise.all(lines.filter((x) => refs.TEXT_NAMED.has(x.shown ?? "") && x.mint).slice(0, 300).map(async (l) => {
     const r = await send(tab, "Accessibility.queryAXTree", { backendNodeId: l.mint!.back, role: "StaticText" }).catch((e) => {
       if (e.code === "dialog_open") throw e;
       return null;
     });
     if (r) l.label = refs.joinText(r.nodes.map((x: any) => String(x.name?.value ?? "")));
-  }
+  }));
   // What was read was judged by the documents the frames showed at the start: a new one may be blocked.
   if (!(await unchanged(tab, [...trees.keys()].map((id) => fs.get(id)!)))) return null;
   // Refs are minted only for what is shown.
