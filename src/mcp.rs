@@ -53,7 +53,8 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
     let expect = || json!({"type": "object", "description": "Guard checked right before the input is sent; the action is refused if it doesn't hold", "properties": {"url": {"type": "string"}, "title": {"type": "string", "description": "The tab's title"}, "name": {"type": "string", "description": "The element's accessible name"}, "field": {"type": "string", "description": "Ref of a field that must hold `value`"}, "value": {"type": "string"}, "same_form": {"type": "boolean", "description": "The element and `field` belong to one form"}}});
     let t = |name, method, desc, props: Value, required| Tool { name, method, desc, props, required };
     let num = |d: &str| json!({"type": "number", "description": d});
-    let mut click = json!({"tab": tab(), "ref": r(), "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default left; right opens context menus)"}, "count": {"type": "integer", "description": "Clicks in a row: 2 is a double-click (default 1)"}, "force": b("Click the ref by script even though something covers it or it isn't visible. Only after a normal click failed with not_hit; left single click only, never with x, y"), "expect_download": b("Wait up to 60 s for a download this click starts"), "expect": expect()});
+    let observe = || b("Return what changed on the page (default true). false is quicker and much smaller: read what you need with snapshot find. click, type and press then answer before the page has reacted");
+    let mut click = json!({"tab": tab(), "ref": r(), "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default left; right opens context menus)"}, "count": {"type": "integer", "description": "Clicks in a row: 2 is a double-click (default 1)"}, "force": b("Click the ref by script even though something covers it or it isn't visible. Only after a normal click failed with not_hit; left single click only, never with x, y"), "expect_download": b("Wait up to 60 s for a download this click starts"), "expect": expect(), "observe": observe()});
     let mut drag = json!({"tab": tab(), "ref": r(), "to": s("Ref of the element to drop on"), "expect": expect()});
     let mut hover = json!({"tab": tab(), "ref": r()});
     let mut scroll = json!({"tab": tab(), "direction": {"type": "string", "enum": ["down", "up", "left", "right"]}, "amount": {"type": "number", "description": "Viewports (default 0.9): heights down or up, widths left or right"}, "ref": r()});
@@ -103,13 +104,13 @@ fn tools_with(coordinates: bool, no_group: bool) -> Vec<Tool> {
         t("claim", "tabs.claim", claim_desc, claim_props, &["tab"]),
         t("release", "tabs.release", "Stop holding a tab.", json!({"tab": tab()}), &["tab"]),
         t("close", "tabs.close", "Close a tab you opened with `open`. Not a claimed tab, nor one a page opened: release those. When the job is done, close the ones that were only steps along the way; leave the result and pages the user will want open.", json!({"tab": tab()}), &["tab"]),
-        t("navigate", "page.navigate", "Go to a URL, or back, forward or reload. Give url or action. The result has http_status (e.g. 404), or net_error (e.g. net::ERR_NAME_NOT_RESOLVED) when the page didn't load.", json!({"tab": tab(), "url": s("Full URL"), "action": {"type": "string", "enum": ["back", "forward", "reload"]}}), &["tab"]),
+        t("navigate", "page.navigate", "Go to a URL, or back, forward or reload. Give url or action. The result has http_status (e.g. 404), or net_error (e.g. net::ERR_NAME_NOT_RESOLVED) when the page didn't load.", json!({"tab": tab(), "url": s("Full URL"), "action": {"type": "string", "enum": ["back", "forward", "reload"]}, "observe": observe()}), &["tab"]),
         t("snapshot", "page.snapshot", "Read the page as an accessibility tree with refs for acting, once it has loaded. Interactive-only by default; set interactive=false for all text. On a big page, use find to get only the lines with some text (with the row or list item around each; the first 200 matches, `found` says how many there are), or ref to read only inside one element. find and ref read all text unless interactive=true.", json!({"tab": tab(), "interactive": b("Only interactive elements (default true, or false with find or ref)"), "max_chars": {"type": "integer", "description": "Cut the text here (default 20000)"}, "find": s("Only lines holding this text (any case)"), "ref": s("Only this element and what's inside it")}), &["tab"]),
-        t("wait", "page.wait", "Wait until some text shows on the page (or, with gone, until it doesn't). Returns met and what changed.", json!({"tab": tab(), "text": s("Text to wait for"), "gone": b("Wait for it to go away instead"), "seconds": num("How long to wait, at most 60 (default 10)")}), &["tab", "text"]),
+        t("wait", "page.wait", "Wait until some text shows on the page (or, with gone, until it doesn't), or without text just wait that long, e.g. for a long job. Returns met and what changed.", json!({"tab": tab(), "text": s("Text to wait for; leave out to only wait"), "gone": b("Wait for it to go away instead"), "seconds": num("How long to wait, at most 60 (default 10)"), "observe": observe()}), &["tab"]),
         t("inspect", "page.inspect", "Describe one element: role, name, value, whether it is editable.", json!({"tab": tab(), "ref": r()}), &["tab", "ref"]),
         t("click", "input.click", click_desc, click, click_req),
-        t("type", "input.type", "Type text into a field and read it back. Replaces the field's content unless replace=false. Date, time, colour and range fields take their value as 2024-12-31, 13:45, #12ab34 or a number.", json!({"tab": tab(), "ref": r(), "text": s("Text to type"), "replace": b("Replace existing content (default true)"), "submit": b("Press Enter afterwards if the text was entered correctly; a form the browser held back lists its failing fields in `invalid`"), "expect": expect()}), &["tab", "ref", "text"]),
-        t("press", "input.press", "Press one key combination, e.g. Enter, Escape, Control+A. With ref, only if focus is in that field.", json!({"tab": tab(), "keys": s("One combination"), "ref": r(), "expect": expect()}), &["tab", "keys"]),
+        t("type", "input.type", "Type text into a field and read it back. Replaces the field's content unless replace=false. Date, time, colour and range fields take their value as 2024-12-31, 13:45, #12ab34 or a number.", json!({"tab": tab(), "ref": r(), "text": s("Text to type"), "replace": b("Replace existing content (default true)"), "submit": b("Press Enter afterwards if the text was entered correctly; a form the browser held back lists its failing fields in `invalid`"), "expect": expect(), "observe": observe()}), &["tab", "ref", "text"]),
+        t("press", "input.press", "Press one key combination, e.g. Enter, Escape, Control+A. With ref, only if focus is in that field.", json!({"tab": tab(), "keys": s("One combination"), "ref": r(), "expect": expect(), "observe": observe()}), &["tab", "keys"]),
         t("scroll", "input.scroll", scroll_desc, scroll, &["tab", "direction"]),
         t("select", "input.select", "Choose options of a select element by value or label. If none matches, the error lists the options there are.", json!({"tab": tab(), "ref": r(), "values": {"type": "array", "items": {"type": "string"}}, "expect": expect()}), &["tab", "ref", "values"]),
         t("hover", "input.hover", hover_desc, hover, hover_req),
@@ -514,6 +515,15 @@ mod tests {
         assert_eq!(interactive(json!({"tab": 1, "ref": "e4"})), Some(json!(false)));
         assert_eq!(interactive(json!({"tab": 1, "find": "price", "interactive": true})), Some(json!(true)));
         assert_eq!(interactive(json!({"tab": 1, "find": null})), Some(json!(true)));
+    }
+
+    #[test]
+    fn waiting_needs_no_text_and_looking_can_be_skipped() {
+        let get = |n: &str| tools(false).into_iter().find(|t| t.name == n).unwrap();
+        assert_eq!(get("wait").required, ["tab"]);
+        for name in ["navigate", "wait", "click", "type", "press"] {
+            assert_eq!(get(name).props["observe"]["type"], "boolean", "{name}");
+        }
     }
 
     #[test]

@@ -157,8 +157,9 @@ over MCP as `activate`: a tab that doesn't draw (its window hidden) can be scree
 
 ### Page
 
-**`page.navigate`** `{tab, url}` or `{tab, action: "back" | "forward" | "reload"}` →
-`{url, title, http_status?, net_error?, observation, untrusted: true}`. `http_status`: the top document's HTTP
+**`page.navigate`** `{tab, url, observe?: true}` or `{tab, action: "back" | "forward" | "reload", observe?: true}` →
+`{url, title, http_status?, net_error?, observation, untrusted: true}`. `observe: false` still waits for the
+load, then returns `observation: null`. `http_status`: the top document's HTTP
 status (`404`, `500`, ...; read from its `PerformanceNavigationTiming.responseStatus` after the load, absent when
 unknown, or when the load ended on a page the site lists block, which isn't read). `net_error`: the load failed (`Page.navigate`'s `errorText` or `webNavigation.onErrorOccurred`, e.g.
 `"net::ERR_CONNECTION_REFUSED"`) and the tab shows Chrome's error page; navigating away from that page works.
@@ -229,10 +230,15 @@ last whole-page snapshot on the image (in the extension, never in the page), whe
 element or label; `labeled` counts them, and `note` says when there's no such snapshot to draw from. The tab is kept drawing
 while it's captured; one that doesn't draw within 10 s (a hidden or minimized window) is `timeout`.
 
-**`page.wait`** `{tab, text, gone?: false, seconds?: 10}` → `{met, observation, untrusted: true}`. Waits
-until `text` shows in the page as a snapshot would show it (`gone`: until it doesn't), checking every
-250 ms, for at most `seconds` (60 at most). `met` says whether it happened; the observation is what changed.
-`gone` is met only by a search that looked through the whole page.
+**`page.wait`** `{tab, text?, gone?: false, seconds?: 10, observe?: true}` → `{met, observation, untrusted: true}`.
+Waits until `text` shows in the page as a snapshot would show it (`gone`: until it doesn't), for at most
+`seconds` (60 at most). `met` says whether it happened; the observation is what changed (`observe: false`:
+`null`). `gone` is met only by a search that looked through the whole page. The page is read every 250 ms, less
+often when a read takes longer than that, and no further look is started that, going by how long the last one
+took, would end past `seconds`; so on a slow page the last look comes that much earlier. The limit isn't exact:
+the observation is one more read, and a page that has slowed down since the last look takes what it takes.
+Without `text` it only waits `seconds` (`met: true`), reading the page at the end; a dialog that opens meanwhile
+ends it with `dialog_open`.
 
 **`page.eval`** `{tab, expression}` → `{value, untrusted: true}`. Main world, `returnByValue`,
 `awaitPromise`; an exception is `cdp_error` with details in `error.data`. For trusted code only; not offered
