@@ -11,3 +11,8 @@ once with Developer mode → Load unpacked.
 
 **Consequences.** One file to distribute. Chrome may show a "developer mode extensions" notice. Publishing
 to the Web Store later keeps the same ID only if the store item uses the same key.
+
+**Update, 2026-12-15.** The store did not take the key: it assigned the listing its own ID,
+`bmmgmgfkcpleokihmkckkpmfkipageam` (the package for the store has no `key`). Both IDs are now ours:
+`allowed_origins` lists the pinned one and the store's, and abu finds the extension in a profile under either
+(`EXTENSION_IDS` in `src/identity.rs`). Unpacked installs keep the pinned ID, so nothing changes for them.
