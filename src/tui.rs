@@ -768,7 +768,8 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
 
 fn profile_row(p: &setup::ProfileState, w: usize) -> Line<'static> {
     let (state, style) = match (p.connected, p.ext) {
-        (true, _) if p.outdated => ("Older build", color(Color::Yellow)),
+        (true, _) if p.fit == setup::Fit::UpdateExtension => ("Older build", color(Color::Yellow)),
+        (true, _) if p.fit == setup::Fit::UpdateAbu => ("abu older", color(Color::Yellow)),
         (true, _) => ("Connected", color(Color::Green)),
         (_, Ext::On { .. }) => ("Loaded", Style::new()),
         (_, Ext::Disabled) => ("Turned off", color(Color::Yellow)),
@@ -908,7 +909,8 @@ mod tests {
             ext,
             connected,
             file_access: connected.then_some(true),
-            outdated: false,
+            fit: setup::Fit::Fine,
+            self_updating: false,
         }
     }
 

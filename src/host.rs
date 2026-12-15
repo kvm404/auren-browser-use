@@ -391,6 +391,7 @@ pub fn run() -> Result<(), String> {
     // runs another one, the extension needs reloading).
     let mut sent = policy.clone();
     sent["about"] = json!({"abu": env!("CARGO_PKG_VERSION"), "build": crate::setup::extension_build(),
+        "api": crate::setup::API, "min_ext_api": crate::setup::MIN_EXTENSION_API,
         "browser": identity.browser_name, "profile": identity.profile_name});
     call(&mut stdin, &mut out, &mut next, "policy.set", sent)?;
 

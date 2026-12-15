@@ -578,7 +578,10 @@ pub fn setup(browser: Option<&str>, force: bool, open: bool) -> Result<(), Strin
             setup::Next::Reload(i) => (pick(i), setup::Guide::Reload, "update the extension", vec!["Open chrome://extensions.".into(), "Click Reload on Auren Browser Use.".into()]),
             setup::Next::FileAccess(i) => (pick(i), setup::Guide::FileAccess, "allow file access (uploads need it)", vec![format!("Open {}.", setup::Guide::FileAccess.page()), "Turn on Allow access to file URLs.".into()]),
             _ if b.connected() > 0 => {
-                println!("{name}: connected");
+                match b.version_step() {
+                    Some((i, _, remedy)) => println!("{name}: connected, but the versions in {} don't fit. {remedy}", b.profiles[i].profile.name),
+                    None => println!("{name}: connected"),
+                }
                 continue;
             }
             _ => {
@@ -653,7 +656,10 @@ fn doctor_json(scan: &setup::Scan) -> Value {
         .map(|b| {
             let profile = |i: usize| b.profiles[i].profile.name.clone();
             let next = match b.next(None) {
-                Next::Done => Value::Null,
+                Next::Done => match b.version_step() {
+                    Some((i, step, remedy)) => json!({"step": step, "profile": profile(i), "by": "user", "note": remedy}),
+                    None => Value::Null,
+                },
                 Next::Unsupported => json!({"step": "unsupported", "by": "nobody"}),
                 Next::Register => json!({"step": "register", "by": "agent", "run": format!("abu setup {}", b.kind.key)}),
                 Next::Start => json!({"step": "load_extension", "by": "user", "run": format!("abu setup {}", b.kind.key), "user_steps": setup::load_steps(&scan.ext_dir),
@@ -675,7 +681,8 @@ fn doctor_json(scan: &setup::Scan) -> Value {
                     "extension": match p.ext { Ext::Missing => "not_loaded", Ext::Disabled => "turned_off", Ext::On { ours: true } => "loaded", Ext::On { ours: false } => "loaded_from_another_folder" },
                     "connected": p.connected,
                     "file_access": p.file_access,
-                    "older_build": p.outdated,
+                    "older_build": p.fit == setup::Fit::UpdateExtension,
+                    "abu_older": p.fit == setup::Fit::UpdateAbu,
                 })).collect::<Vec<_>>(),
                 "next": next,
             })

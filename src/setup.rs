@@ -68,8 +68,10 @@ pub struct ProfileState {
     pub connected: bool,
     /// "Allow access to file URLs", known only while connected.
     pub file_access: Option<bool>,
-    /// Connected, but running another build of the extension than this abu carries.
-    pub outdated: bool,
+    /// Connected, and what the extension and this abu make of each other's versions.
+    pub fit: Fit,
+    /// The extension updates itself (it came from the store), so reloading its files would not help.
+    pub self_updating: bool,
 }
 
 impl ProfileState {
@@ -115,7 +117,7 @@ pub struct Scan {
 }
 
 /// A live connection, as far as setup cares.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Live {
     pub browser: String,
     pub user_data_dir: String,
@@ -123,6 +125,58 @@ pub struct Live {
     pub file_access: Option<bool>,
     /// The extension build it runs, if it said.
     pub extension: Option<String>,
+    /// The extension's API, and the oldest abu API it works with (an older extension says neither).
+    pub api: Option<u32>,
+    pub min_host_api: Option<u32>,
+    /// How it was installed: `development` for an unpacked one, `normal` from the store.
+    pub install: Option<String>,
+}
+
+/// The contract between the extension and abu (docs/protocol.md, "Versions"). `API` rises when the messages between
+/// them change; `MIN_EXTENSION_API` is the oldest extension API this abu still works with. The extension has the
+/// same rules in extension/src/compat.ts.
+pub const API: u32 = 1;
+pub const MIN_EXTENSION_API: u32 = 0;
+
+/// What to do when the extension is from the store (it updates itself) and older than this abu needs.
+const STORE_REMEDY: &str = "Your browser updates it by itself. To do it now, open chrome://extensions, turn on Developer mode and click Update.";
+/// What to do when abu is older than the extension needs. The browser starts abu, so it must start it again.
+const ABU_REMEDY: &str = "Update abu on this computer (see Updating in the README), then restart the browser so it starts the new one.";
+
+/// What an abu and the extension it is connected to make of each other's versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Fine,
+    UpdateExtension,
+    UpdateAbu,
+}
+
+impl Live {
+    /// An extension from the store (or installed by policy) updates itself on the browser's schedule.
+    pub fn updates_itself(&self) -> bool {
+        matches!(self.install.as_deref(), Some("normal" | "admin"))
+    }
+
+    /// An unpacked extension, or one that doesn't say how it was installed, updates only when its files are
+    /// reloaded, so it must also be the exact build this abu ships; one from the store only has to fit the API.
+    pub fn fit(&self) -> Fit {
+        self.fit_with(API, MIN_EXTENSION_API)
+    }
+
+    fn fit_with(&self, api: u32, min_extension_api: u32) -> Fit {
+        let answered = self.extension.is_some() || self.api.is_some() || self.min_host_api.is_some() || self.install.is_some();
+        if !answered {
+            return Fit::Fine; // the probe got no answer: nothing is known
+        }
+        let other_build = self.extension.as_deref().is_some_and(|b| b != extension_build());
+        if self.min_host_api.unwrap_or(0) > api {
+            Fit::UpdateAbu
+        } else if self.api.unwrap_or(0) < min_extension_api || (!self.updates_itself() && other_build) {
+            Fit::UpdateExtension
+        } else {
+            Fit::Fine
+        }
+    }
 }
 
 /// The extension build this abu carries (build.mjs stamps it into the manifest's version_name).
@@ -274,11 +328,12 @@ fn live_hosts() -> Vec<Live> {
             let status = Conn::connect_within(&h, "abu-setup", "abu-setup", PROBE_TIMEOUT).and_then(|mut c| c.call("status", json!({})));
             let status = status.ok();
             let get = |k: &str| status.as_ref().map(|r| r[k].clone()).unwrap_or_default();
-            let _ = tx.send((i, (get("file_access").as_bool(), get("extension").as_str().map(str::to_owned))));
+            let num = |k: &str| get(k).as_u64().and_then(|n| u32::try_from(n).ok());
+            let _ = tx.send((i, (get("file_access").as_bool(), get("extension").as_str().map(str::to_owned), num("api"), num("min_host_api"), get("install").as_str().map(str::to_owned))));
         });
     }
     drop(tx);
-    let mut access = vec![(None, None); hosts.len()];
+    let mut access = vec![(None, None, None, None, None); hosts.len()];
     let deadline = Instant::now() + PROBE_TIMEOUT;
     while let Ok((i, v)) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         access[i] = v;
@@ -286,7 +341,16 @@ fn live_hosts() -> Vec<Live> {
     hosts
         .into_iter()
         .zip(access)
-        .map(|(h, (file_access, extension))| Live { browser: h.browser, user_data_dir: h.user_data_dir, profile_dir: h.profile_dir, file_access, extension })
+        .map(|(h, (file_access, extension, api, min_host_api, install))| Live {
+            browser: h.browser,
+            user_data_dir: h.user_data_dir,
+            profile_dir: h.profile_dir,
+            file_access,
+            extension,
+            api,
+            min_host_api,
+            install,
+        })
         .collect()
 }
 
@@ -312,8 +376,8 @@ pub fn inspect(
                 l.browser == kind.key && l.profile_dir == profile.dir && same_dir(Path::new(&l.user_data_dir), &user_data_dir)
             });
             let ext = ext_state(&user_data_dir.join(&profile.dir), ext_dir);
-            let outdated = hit.and_then(|l| l.extension.as_deref()).is_some_and(|v| v != extension_build());
-            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), outdated }
+            let fit = hit.map_or(Fit::Fine, Live::fit);
+            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), fit, self_updating: hit.is_some_and(Live::updates_itself) }
         })
         .collect();
     BrowserState {
@@ -564,6 +628,16 @@ pub enum Next {
 }
 
 impl BrowserState {
+    /// A connected profile whose versions don't fit and that `next` has no guide for: its step name and remedy.
+    /// (An unpacked extension that needs a reload has `Next::Reload`.)
+    pub fn version_step(&self) -> Option<(usize, &'static str, &'static str)> {
+        self.profiles.iter().enumerate().find_map(|(i, p)| match (p.fit, p.self_updating) {
+            (Fit::UpdateAbu, _) => Some((i, "update_abu", ABU_REMEDY)),
+            (Fit::UpdateExtension, true) => Some((i, "update_extension", STORE_REMEDY)),
+            _ => None,
+        })
+    }
+
     /// The next step. `after`: the profile the last Load was for, so Enter again moves on to the next one.
     pub fn next(&self, after: Option<usize>) -> Next {
         if self.unsupported.is_some() {
@@ -583,7 +657,7 @@ impl BrowserState {
             (0..n).map(|i| (start + i) % n).find(|&i| f(&self.profiles[i]))
         };
         // A connected profile that needs something first, then the rest; loading comes before turning on.
-        if let Some(i) = find(&|p| p.outdated) {
+        if let Some(i) = find(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             return Next::Reload(i);
         }
         if let Some(i) = find(&|p| p.connected && p.file_access == Some(false)) {
@@ -724,12 +798,18 @@ impl BrowserState {
                 format!("It works, but won't update with abu. To switch, remove it and load {}.", tilde(ext_dir)),
             );
         }
-        if let Some((n, p)) = pick(&|p| p.outdated) {
+        if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             add(
                 Level::Action,
                 format!("Extension older than this abu in {}", which(n, p)),
                 format!("Run abu setup {} (it updates the extension's files), then click Reload on Auren Browser Use in chrome://extensions.", self.kind.key),
             );
+        }
+        if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateExtension && p.self_updating) {
+            add(Level::Action, format!("Extension older than this abu in {}", which(n, p)), STORE_REMEDY.into());
+        }
+        if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateAbu) {
+            add(Level::Action, format!("abu older than the extension in {}", which(n, p)), ABU_REMEDY.into());
         }
         if let Some((n, p)) = pick(&|p| p.connected && p.file_access == Some(false)) {
             add(
@@ -962,11 +1042,89 @@ mod tests {
         let (udd, me, ext) = (d.join("brave"), d.join("abu"), d.join("ext"));
         fs::create_dir_all(udd.join("Default")).unwrap();
         fs::write(udd.join("Local State"), json!({"profile": {"info_cache": {"Default": {"name": "Personal"}}}}).to_string()).unwrap();
-        let live = |v: &str| [Live { browser: "brave".into(), user_data_dir: udd.display().to_string(), profile_dir: "Default".into(), file_access: Some(true), extension: Some(v.into()) }];
+        let live = |v: &str| [Live { browser: "brave".into(), user_data_dir: udd.display().to_string(), profile_dir: "Default".into(), file_access: Some(true), extension: Some(v.into()), ..Default::default() }];
         let flagged = |v: &str| inspect(brave(), None, None, udd.clone(), &me, &ext, &live(v)).problems(&ext).iter().any(|p| p.text.starts_with("Extension older than this abu"));
         assert!(flagged("0.1.0 build 000000000000"));
         assert!(!flagged(&extension_build()));
         assert!(extension_build().contains(" build "), "{}", extension_build());
+    }
+
+    #[test]
+    fn an_unpacked_extension_must_be_this_build_and_a_store_one_only_fit_the_api() {
+        let live = |build: &str, api: Option<u32>, min: Option<u32>, install: Option<&str>| Live {
+            extension: Some(build.into()),
+            api,
+            min_host_api: min,
+            install: install.map(Into::into),
+            ..Default::default()
+        };
+        let (mine, other) = (extension_build(), "0.1.0 build 000000000000");
+        // unpacked, or an install it can't place: the exact build
+        assert_eq!(live(&mine, Some(1), Some(0), Some("development")).fit(), Fit::Fine);
+        assert_eq!(live(other, Some(1), Some(0), Some("development")).fit(), Fit::UpdateExtension);
+        assert_eq!(live(other, None, None, None).fit(), Fit::UpdateExtension); // an older extension says nothing
+        // from the store or by policy: any build that fits the API
+        assert_eq!(live(other, Some(1), Some(0), Some("normal")).fit(), Fit::Fine);
+        assert_eq!(live(other, Some(1), Some(0), Some("admin")).fit(), Fit::Fine);
+        // the API decides for both
+        assert_eq!(live(&mine, Some(0), Some(0), Some("normal")).fit_with(1, 1), Fit::UpdateExtension);
+        assert_eq!(live(&mine, None, None, Some("normal")).fit_with(1, 1), Fit::UpdateExtension);
+        assert_eq!(live(&mine, Some(1), Some(2), Some("normal")).fit_with(1, 0), Fit::UpdateAbu);
+        assert_eq!(live(&mine, Some(1), Some(2), Some("development")).fit_with(1, 0), Fit::UpdateAbu);
+        assert_eq!(live(&mine, Some(1), Some(1), Some("normal")).fit_with(1, 0), Fit::Fine);
+        // no answer from the extension: nothing to say; an answer without its build is still judged on the API
+        assert_eq!(Live::default().fit(), Fit::Fine);
+        let no_build = |api: Option<u32>, min: Option<u32>, install: Option<&str>| Live { api, min_host_api: min, install: install.map(Into::into), ..Default::default() };
+        assert_eq!(no_build(Some(1), Some(2), Some("normal")).fit_with(1, 0), Fit::UpdateAbu);
+        assert_eq!(no_build(Some(0), Some(0), Some("normal")).fit_with(1, 1), Fit::UpdateExtension);
+        assert_eq!(no_build(Some(1), Some(0), Some("development")).fit_with(1, 0), Fit::Fine); // no build to compare
+    }
+
+    #[test]
+    fn a_connected_browser_with_versions_that_dont_fit_names_its_remedy() {
+        let p = |fit, self_updating| ProfileState {
+            profile: Profile { dir: "Default".into(), name: "Personal".into(), email: String::new() },
+            ext: Ext::On { ours: true },
+            connected: true,
+            file_access: Some(true),
+            fit,
+            self_updating,
+        };
+        let b = |profiles: Vec<ProfileState>| BrowserState {
+            kind: brave(),
+            command: None,
+            user_data_dir: PathBuf::from("/nonexistent/brave"),
+            manifest_path: PathBuf::from("/nonexistent/brave/NativeMessagingHosts/dev.auren.abu.json"),
+            manifest: Manifest::Ok,
+            custom: false,
+            unsupported: None,
+            profiles,
+        };
+        assert_eq!(b(vec![p(Fit::Fine, false)]).version_step(), None);
+        assert_eq!(b(vec![p(Fit::UpdateExtension, false)]).version_step(), None); // that one has Next::Reload
+        assert_eq!(b(vec![p(Fit::UpdateExtension, true)]).version_step().map(|(i, s, _)| (i, s)), Some((0, "update_extension")));
+        let two = b(vec![p(Fit::Fine, false), p(Fit::UpdateAbu, false)]);
+        assert_eq!(two.version_step().map(|(i, s, _)| (i, s)), Some((1, "update_abu")));
+        assert!(two.version_step().unwrap().2.contains("restart the browser"));
+    }
+
+    #[test]
+    fn the_problems_say_which_side_to_update() {
+        let d = tmp("sides");
+        let (udd, me, ext) = (d.join("brave"), d.join("abu"), d.join("ext"));
+        fs::create_dir_all(udd.join("Default")).unwrap();
+        fs::write(udd.join("Local State"), json!({"profile": {"info_cache": {"Default": {"name": "Personal"}}}}).to_string()).unwrap();
+        let said = |l: Live| -> Vec<String> {
+            let l = [Live { browser: "brave".into(), user_data_dir: udd.display().to_string(), profile_dir: "Default".into(), ..l }];
+            inspect(brave(), None, None, udd.clone(), &me, &ext, &l).problems(&ext).into_iter().map(|p| p.text).collect()
+        };
+        let store = |build: &str, min_host_api: u32| Live { extension: Some(build.into()), api: Some(API), min_host_api: Some(min_host_api), install: Some("normal".into()), ..Default::default() };
+        // another build from the store is fine; the same extension asking for a newer abu is not
+        assert!(!said(store("0.1.0 build 000000000000", 0)).iter().any(|t| t.starts_with("Extension older")));
+        assert!(said(store(&extension_build(), API + 1)).iter().any(|t| t.starts_with("abu older than the extension")));
+        // an unpacked one on another build is told to reload
+        let unpacked = Live { extension: Some("0.1.0 build 000000000000".into()), install: Some("development".into()), ..Default::default() };
+        assert!(said(unpacked).iter().any(|t| t.starts_with("Extension older than this abu")));
     }
 
     #[test]
@@ -988,7 +1146,7 @@ mod tests {
 
     #[test]
     fn custom_folders_of_running_browsers_are_found() {
-        let live = |dir: &str| Live { browser: "brave".into(), user_data_dir: dir.into(), profile_dir: "Default".into(), file_access: None, extension: None };
+        let live = |dir: &str| Live { browser: "brave".into(), user_data_dir: dir.into(), profile_dir: "Default".into(), ..Default::default() };
         let default = Path::new("/nonexistent/default/brave");
         let l = [live("/nonexistent/default/brave"), live("/nonexistent/custom"), live("/nonexistent/custom"), live("")];
         assert_eq!(custom_dirs(&l, brave(), default), vec![PathBuf::from("/nonexistent/custom")]);
@@ -1051,7 +1209,7 @@ mod tests {
             user_data_dir: udd.to_string_lossy().into(),
             profile_dir: "Default".into(),
             file_access: Some(false),
-            extension: None,
+            ..Default::default()
         }];
         let b = inspect(brave(), Some("brave".into()), None, udd.clone(), &me, &ext, &live);
         assert_eq!(b.manifest, Manifest::Missing);
