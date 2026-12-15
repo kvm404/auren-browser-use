@@ -59,8 +59,16 @@ jobs:
           cp target/release/abu LICENSE README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -r "dist/$name"
-          # What the Chrome Web Store takes: the extension's files at the top of the zip
-          (cd extension/dist && zip -qr "../../dist/auren-browser-use-extension-$TAG.zip" .)
+          # What the Chrome Web Store takes: the extension's files at the top of the zip, without the manifest's
+          # `key`: the store gives the listing its own ID. (The binary above embeds the build with the key, so an
+          # unpacked install keeps the pinned ID.)
+          store=$(mktemp -d)
+          cp -r extension/dist/. "$store/"
+          jq 'del(.key)' extension/dist/manifest.json > "$store/manifest.json"
+          jq -e 'has("key") | not' "$store/manifest.json" > /dev/null
+          (cd "$store" && zip -qr "$GITHUB_WORKSPACE/dist/auren-browser-use-extension-$TAG.zip" .)
+          # the same files, only the manifest differs
+          diff <(cd extension/dist && find . -type f | sort) <(unzip -Z1 "dist/auren-browser-use-extension-$TAG.zip" | sed 's|^|./|' | sort)
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
           # The AUR package takes this checksum from here, not from whatever is served later

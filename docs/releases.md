@@ -7,7 +7,8 @@ A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/r
 3. publishes a GitHub release with
    - `abu-vX.Y.Z-x86_64-linux.tar.gz`: the `abu` binary, `LICENSE` and `README.md` (built on Ubuntu 22.04, so it
      runs on any newer glibc),
-   - `auren-browser-use-extension-vX.Y.Z.zip`: the extension, files at the top of the zip, for the Chrome Web Store,
+   - `auren-browser-use-extension-vX.Y.Z.zip`: the extension for the Chrome Web Store, files at the top of the zip and
+     the manifest without its `key` (the store gives the listing its own ID; the binary embeds the build with the key),
    - `SHA256SUMS`;
 4. updates the AUR package `abu-bin` (`packaging/arch/PKGBUILD` with the release's version and checksum).
 
@@ -44,8 +45,9 @@ last, so bump it for every release even when the extension's code did not change
   key whose public half is on the AUR account that will own `abu-bin`. The first push creates the package. Without
   the secret the job ends with a warning and the release is still published.
 - **Chrome Web Store.** Upload `auren-browser-use-extension-vX.Y.Z.zip` in the developer dashboard
-  (docs/store-listing.md). The manifest carries a pinned `key`; whether the store accepts it is checked with the
-  first draft upload.
+  (docs/store-listing.md). The store's ID for the listing is `bmmgmgfkcpleokihmkckkpmfkipageam`; abu accepts it
+  next to the pinned ID of unpacked installs (`src/identity.rs`). Submit a version only after an abu release that
+  knows the store's ID (0.1.1 or later) exists: a reviewer's `abu setup` has to recognise the store install.
 
 ## Not covered
 
