@@ -82,7 +82,8 @@ The host finds out exactly which browser and profile it serves, once, at startup
    `--user-data-dir`, or else that browser's default data folder, is the user-data-dir. (macOS: `proc_pidpath`
    and `KERN_PROCARGS2`.)
 2. **Profile**: the host sends a random 128-bit nonce; the extension writes it to `chrome.storage.local`; the
-   host searches `<user-data-dir>/*/Local Extension Settings/<extension id>/` for it. Exactly one folder must
+   host searches `<user-data-dir>/*/Local Extension Settings/<extension id>/` (either of the two IDs, below)
+   for it. Exactly one folder must
    hold it (experiment E1: found within 3 ms). A LevelDB log record can split a value across a 32 KiB block
    boundary, so a miss is retried with a fresh nonce, three times. Still no match, or more than one, is an
    error the status screen shows, never a guess.
@@ -331,7 +332,7 @@ file URLs** for the extension (docs/research/chromium-platform.md §4). Setup as
 `abu` (TUI) or `abu setup <browser>`:
 1. detects installed Chromium browsers and their profiles;
 2. writes the native messaging manifest into each chosen browser's `NativeMessagingHosts` folder, pointing at
-   this binary, with the extension's fixed ID in `allowed_origins`;
+   this binary, with both extension IDs in `allowed_origins` (the pinned unpacked one and the Web Store's);
 3. unpacks the extension (embedded in the binary) to `$XDG_DATA_HOME/abu/extension/` and walks the user
    through Load unpacked (Developer mode) and "Allow access to file URLs" in that browser; the manifest's `key`
    pins the extension ID;

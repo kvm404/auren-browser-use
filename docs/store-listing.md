@@ -7,24 +7,28 @@ Text for the developer dashboard, written against the code as of 2026-12-15. The
 
 These are not all done yet:
 
+0. **Submit only after abu 0.1.1 is released.** The reviewer notes below have the reviewer run `abu setup` with the
+   store's build installed, and only abu 0.1.1 or later accepts the store's extension ID. Then upload that
+   release's `auren-browser-use-extension-v0.1.1.zip` over the draft (the store needs a version higher than the
+   0.1.0 draft) and submit.
 1. **A way to get the `abu` program.** Done: the GitHub release and the AUR package `abu-bin` (v0.1.0). The links
    below point to them; check they still match the newest release when you submit.
-2. **The extension ID.** The store assigns its own; see HANDOFF.md. Upload a draft first.
+2. **The extension ID.** Done: the store assigned `bmmgmgfkcpleokihmkckkpmfkipageam` (its package has no `key`,
+   which the release workflow removes from the store zip). abu accepts it next to the pinned ID of unpacked installs.
 3. **Screenshots**, 1280x800, at least one (up to five). Suggested: a page with the agent's cursor and the popup
    showing its tab; the setup screen (`abu`); `abu doctor` all green.
 4. **A small promo tile**, 440x280 (optional, but listings without one are shown less).
-5. **The manifest `description`** must equal the summary below (the store takes it from `manifest.json`).
-   The popup's "not set up" notice also tells people to run `abu setup`, which assumes abu is installed: it should
-   say where to get abu (the README's quick start).
-6. **The privacy policy URL**: `https://github.com/kvm404/auren-browser-use/blob/main/PRIVACY.md` once merged.
+5. **The manifest `description`** must equal the summary below (the store takes it from `manifest.json`). Done:
+   the summary below is the manifest's text. The popup's "not set up" notice links to the quick start (abu 0.1.1).
+6. **The privacy policy URL**: `https://github.com/kvm404/auren-browser-use/blob/main/PRIVACY.md` (merged).
 
 ## Store listing tab
 
 **Name:** Auren Browser Use (the manifest's `name`)
 
-**Summary** (132 characters at most; set it as `description` in `manifest.json`, 125 here):
+**Summary** (132 characters at most; the store takes it from `description` in `manifest.json`, 115 here):
 
-> Lets agents you run on this computer use your browser through the local abu program. The extension makes no network requests.
+> Lets Auren and local agents work in this browser profile through the abu host. Talks only to the local abu program.
 
 **Category:** Developer Tools
 

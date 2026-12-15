@@ -376,8 +376,19 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   that is running. After updating abu the old one keeps running until the browser starts it again: the remedy says
   to restart the browser.
 - Messages for a store install (no Reload button; "update it in chrome://extensions") are written but cannot be seen
-  live until the extension is in the store. `ext_state` still finds the extension by the pinned ID in abu's own
-  folder: finding a store install (its own ID) is part of the setup flow for the store.
+  live until the extension is in the store.
+
+### The store's extension ID (2026-12-15, abu 0.1.1)
+- The first draft upload to the Web Store got the listing its own ID, `bmmgmgfkcpleokihmkckkpmfkipageam`; the
+  package for the store has no `key`. abu now accepts both IDs: the host entry lists both origins (an entry with
+  only the pinned one counts as outdated and `abu setup` rewrites it), profiles are found under either ID, and a
+  profile with the store's extension is its own state ("loaded from the store"), not "loaded from another folder".
+  The unpacked install keeps the pinned ID.
+- The release workflow builds the store zip without `key`; the binary still embeds the build with it.
+- Not testable here: a real store-installed extension (headless Chromium can only load the unpacked one). The two
+  IDs are covered by unit and integration tests with the extension's files placed under each ID, not by a browser
+  that installed it from the store.
+- A store submission waits for the 0.1.1 release: a reviewer following docs/store-listing.md runs `abu setup`.
 
 ## Next step
 
