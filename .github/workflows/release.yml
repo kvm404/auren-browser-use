@@ -67,8 +67,14 @@ jobs:
           jq 'del(.key)' extension/dist/manifest.json > "$store/manifest.json"
           jq -e 'has("key") | not' "$store/manifest.json" > /dev/null
           (cd "$store" && zip -qr "$GITHUB_WORKSPACE/dist/auren-browser-use-extension-$TAG.zip" .)
-          # the same files, only the manifest differs
-          diff <(cd extension/dist && find . -type f | sort) <(unzip -Z1 "dist/auren-browser-use-extension-$TAG.zip" | sed 's|^|./|' | sort)
+          # the same files, only the manifest differs: the file entries on both sides (zip lists folders too), each
+          # listing taken on its own so one that fails fails the step
+          lists=$(mktemp -d)
+          (cd extension/dist && find . -type f) > "$lists/dist"
+          unzip -Z1 "dist/auren-browser-use-extension-$TAG.zip" > "$lists/zip"
+          sort "$lists/dist" > "$lists/dist-files"
+          awk '!/\/$/ { print "./" $0 }' "$lists/zip" | sort > "$lists/zip-files"
+          diff "$lists/dist-files" "$lists/zip-files"
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
           # The AUR package takes this checksum from here, not from whatever is served later
