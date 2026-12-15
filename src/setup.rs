@@ -2,7 +2,7 @@
 //! to do about what's missing. `scan()` reads the machine; everything below it takes explicit paths.
 
 use crate::client::{Conn, connections};
-use crate::identity::{self, EXTENSION_ID, HOST_NAME, Kind, Profile};
+use crate::identity::{self, EXTENSION_ID, EXTENSION_IDS, HOST_NAME, Kind, Profile, STORE_EXTENSION_ID};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::fmt;
@@ -59,6 +59,15 @@ pub enum Ext {
     Disabled,
     /// Enabled; `ours` when it loads from abu's unpacked folder.
     On { ours: bool },
+    /// Enabled, and it is the Chrome Web Store's (its own ID): the browser updates it.
+    Store,
+}
+
+impl Ext {
+    /// The ID of this install's extension (the pinned one when there is none).
+    pub fn id(self) -> &'static str {
+        if self == Ext::Store { STORE_EXTENSION_ID } else { EXTENSION_ID }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,7 +87,7 @@ impl ProfileState {
     pub fn label(&self) -> &'static str {
         match (self.connected, self.ext) {
             (true, _) => "Connected",
-            (_, Ext::On { .. }) => "Loaded, not connected",
+            (_, Ext::On { .. } | Ext::Store) => "Loaded, not connected",
             (_, Ext::Disabled) => "Turned off",
             (_, Ext::Missing) => "Not loaded",
         }
@@ -426,7 +435,7 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 fn expected_origins() -> Value {
-    json!([format!("chrome-extension://{EXTENSION_ID}/")])
+    Value::Array(EXTENSION_IDS.iter().map(|id| json!(format!("chrome-extension://{id}/"))).collect())
 }
 
 pub fn manifest_state(path: &Path, me: &Path) -> Manifest {
@@ -449,11 +458,25 @@ pub fn manifest_state(path: &Path, me: &Path) -> Manifest {
     if v["type"] == "stdio" && v["allowed_origins"] == expected_origins() { Manifest::Ok } else { Manifest::Outdated }
 }
 
-/// Our extension in a profile folder: Secure Preferences first (where unpacked extensions are kept), then Preferences.
+/// Our extension in a profile folder, under either ID. An enabled one wins over a turned-off one, and the
+/// unpacked one over the store's if both are enabled.
 pub fn ext_state(profile_dir: &Path, ext_dir: &Path) -> Ext {
+    let mut found = Ext::Missing;
+    for id in EXTENSION_IDS {
+        match ext_state_of(profile_dir, ext_dir, id) {
+            Ext::Disabled => found = Ext::Disabled,
+            Ext::Missing => {}
+            on => return on,
+        }
+    }
+    found
+}
+
+/// One extension ID in a profile folder: Secure Preferences first (where unpacked extensions are kept), then Preferences.
+fn ext_state_of(profile_dir: &Path, ext_dir: &Path, id: &str) -> Ext {
     for file in ["Secure Preferences", "Preferences"] {
         let Some(v) = read_json(&profile_dir.join(file)) else { continue };
-        let Some(e) = v.pointer(&format!("/extensions/settings/{EXTENSION_ID}")) else { continue };
+        let Some(e) = v.pointer(&format!("/extensions/settings/{id}")) else { continue };
         let reasons = match &e["disable_reasons"] {
             Value::Number(n) => n.as_i64() != Some(0),
             Value::Array(a) => !a.is_empty(),
@@ -461,6 +484,9 @@ pub fn ext_state(profile_dir: &Path, ext_dir: &Path) -> Ext {
         };
         if reasons || e["state"].as_i64() == Some(0) {
             return Ext::Disabled;
+        }
+        if id == STORE_EXTENSION_ID {
+            return Ext::Store;
         }
         let ours = e["path"].as_str().is_some_and(|p| same_dir(Path::new(p), ext_dir));
         return Ext::On { ours };
@@ -584,16 +610,16 @@ impl Guide {
         }
     }
 
-    /// The address the user pastes for this step.
-    pub fn page(self) -> String {
-        if self == Guide::FileAccess { format!("chrome://extensions/?id={EXTENSION_ID}") } else { "chrome://extensions".into() }
+    /// The address the user pastes for this step; `id` is the extension's, for its details page.
+    pub fn page(self, id: &str) -> String {
+        if self == Guide::FileAccess { format!("chrome://extensions/?id={id}") } else { "chrome://extensions".into() }
     }
 }
 
 /// Writes the guide next to the extension folder; its file URL.
-fn write_guide(ext_dir: &Path) -> io::Result<String> {
+fn write_guide(ext_dir: &Path, id: &str) -> io::Result<String> {
     let dir = serde_json::to_string(&ext_dir.to_string_lossy()).unwrap().replace("</", "<\\/");
-    let html = GUIDE.replace("{{ID}}", EXTENSION_ID).replace("{{DIR}}", &dir);
+    let html = GUIDE.replace("{{ID}}", id).replace("{{DIR}}", &dir);
     let path = ext_dir.parent().ok_or_else(|| io::Error::other("the extension folder has no parent"))?.join("setup.html");
     write_atomic(&path, html.as_bytes())?;
     let enc: String = path
@@ -674,12 +700,18 @@ impl BrowserState {
         Next::Done
     }
 
+    /// The address the user pastes for `step` in one profile: its details page is that profile's extension's.
+    pub fn guide_page(&self, profile: Option<usize>, step: Guide) -> String {
+        step.page(profile.and_then(|i| self.profiles.get(i)).map_or(EXTENSION_ID, |p| p.ext.id()))
+    }
+
     /// Opens the guide for `step` in one profile (`None`: the browser's default), with the address to paste
     /// on the clipboard. Starts the browser if it isn't running; a running one opens a window in that profile.
     /// True if the clipboard was set.
     pub fn open_guide(&self, profile: Option<usize>, step: Guide, ext_dir: &Path) -> Result<bool, String> {
         let cmd = self.command.as_ref().ok_or_else(|| format!("abu can't find the command that starts {}", self.name()))?;
-        let url = write_guide(ext_dir).map_err(|e| format!("can't write the setup guide: {e}"))? + "#" + step.anchor();
+        let id = profile.and_then(|i| self.profiles.get(i)).map_or(EXTENSION_ID, |p| p.ext.id());
+        let url = write_guide(ext_dir, id).map_err(|e| format!("can't write the setup guide: {e}"))? + "#" + step.anchor();
         let mut c = std::process::Command::new(cmd);
         if self.custom {
             c.arg(format!("--user-data-dir={}", self.user_data_dir.display()));
@@ -689,7 +721,7 @@ impl BrowserState {
         }
         c.arg(url);
         spawn_detached(&mut c).map_err(|e| format!("can't start {cmd}: {e}"))?;
-        Ok(copy(&step.page()))
+        Ok(copy(&self.guide_page(profile, step)))
     }
 }
 
@@ -831,7 +863,7 @@ impl BrowserState {
             Status::NeedsSetup
         } else if self.connected() > 0 {
             Status::Connected
-        } else if self.profiles.iter().any(|p| matches!(p.ext, Ext::On { .. })) {
+        } else if self.profiles.iter().any(|p| matches!(p.ext, Ext::On { .. } | Ext::Store)) {
             Status::Ready
         } else {
             Status::NeedsSetup
@@ -884,12 +916,18 @@ mod tests {
     fn guide_page_names_the_folder_safely() {
         let d = tmp("guide").join("my data</script>");
         std::fs::create_dir_all(&d).unwrap();
-        let url = write_guide(&d.join("extension")).unwrap();
+        let url = write_guide(&d.join("extension"), EXTENSION_ID).unwrap();
         assert!(url.starts_with("file:///") && url.ends_with("/my%20data%3C/script%3E/setup.html"), "{url}");
         let html = std::fs::read_to_string(d.join("setup.html")).unwrap();
         assert!(!html.contains("{{") && html.contains(EXTENSION_ID));
         assert!(html.contains(r#"my data<\/script>/extension""#), "the path stays inside its string");
         assert_eq!(html.matches("</script>").count(), 1);
+        // the details page of a store install is the store ID's
+        write_guide(&d.join("extension"), STORE_EXTENSION_ID).unwrap();
+        let html = std::fs::read_to_string(d.join("setup.html")).unwrap();
+        assert!(html.contains(&format!("chrome://extensions/?id={STORE_EXTENSION_ID}")) && !html.contains(EXTENSION_ID));
+        assert_eq!(Guide::FileAccess.page(STORE_EXTENSION_ID), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
+        assert_eq!(Guide::Load.page(STORE_EXTENSION_ID), "chrome://extensions");
     }
 
     #[test]
@@ -929,12 +967,21 @@ mod tests {
         assert_eq!(fs::metadata(&m).unwrap().permissions().mode() & 0o777, 0o644);
         let v: Value = read_json(&m).unwrap();
         assert_eq!(v["name"], HOST_NAME);
-        assert_eq!(v["allowed_origins"], json!([format!("chrome-extension://{EXTENSION_ID}/")]));
+        let both = json!([format!("chrome-extension://{EXTENSION_ID}/"), format!("chrome-extension://{STORE_EXTENSION_ID}/")]);
+        assert_eq!(v["allowed_origins"], both, "the unpacked extension and the store's");
         // Another extension ID is allowed too: not ok.
         let mut other = v.clone();
-        other["allowed_origins"] = json!(["chrome-extension://x/", format!("chrome-extension://{EXTENSION_ID}/")]);
+        other["allowed_origins"] = json!(["chrome-extension://x/", format!("chrome-extension://{EXTENSION_ID}/"), format!("chrome-extension://{STORE_EXTENSION_ID}/")]);
         fs::write(&m, other.to_string()).unwrap();
         assert_eq!(manifest_state(&m, &me), Manifest::Outdated);
+        // An entry from before the store's ID existed names only the pinned one: outdated, and abu setup rewrites it.
+        let mut old = v.clone();
+        old["allowed_origins"] = json!([format!("chrome-extension://{EXTENSION_ID}/")]);
+        fs::write(&m, old.to_string()).unwrap();
+        assert_eq!(manifest_state(&m, &me), Manifest::Outdated);
+        register(&m, &me, false).unwrap();
+        assert_eq!(manifest_state(&m, &me), Manifest::Ok);
+        assert_eq!(read_json(&m).unwrap()["allowed_origins"], both);
         other["path"] = json!("/opt/other/abu");
         fs::write(&m, other.to_string()).unwrap();
         assert_eq!(manifest_state(&m, &me), Manifest::Elsewhere("/opt/other/abu".into()));
@@ -1167,7 +1214,11 @@ mod tests {
     }
 
     fn settings(entry: Value) -> String {
-        json!({"extensions": {"settings": {EXTENSION_ID: entry}}}).to_string()
+        settings_for(EXTENSION_ID, entry)
+    }
+
+    fn settings_for(id: &str, entry: Value) -> String {
+        json!({"extensions": {"settings": {id: entry}}}).to_string()
     }
 
     #[test]
@@ -1187,6 +1238,29 @@ mod tests {
         assert_eq!(ext_state(&d, &ext), Ext::Disabled);
         fs::write(d.join("Secure Preferences"), settings(json!({"path": ext, "state": 0}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Disabled);
+    }
+
+    #[test]
+    fn extension_state_of_a_store_install() {
+        let d = tmp("ext-store");
+        let ext = d.join("data/abu/extension");
+        let store = |entry: Value| settings_for(STORE_EXTENSION_ID, entry);
+        // From the store its files sit in the browser's own folder, never in abu's: still ours to talk to.
+        fs::write(d.join("Preferences"), store(json!({"path": "bmmgmgfkcpleokihmkckkpmfkipageam/0.1.1_0", "state": 1}))).unwrap();
+        assert_eq!(ext_state(&d, &ext), Ext::Store);
+        assert_eq!(Ext::Store.id(), STORE_EXTENSION_ID);
+        assert_eq!(Ext::On { ours: true }.id(), EXTENSION_ID);
+        fs::write(d.join("Preferences"), store(json!({"state": 1, "disable_reasons": [1]}))).unwrap();
+        assert_eq!(ext_state(&d, &ext), Ext::Disabled);
+        // Both installed: an enabled one wins over a turned-off one, whichever it is...
+        fs::write(d.join("Secure Preferences"), settings(json!({"path": "/elsewhere", "state": 1}))).unwrap();
+        assert_eq!(ext_state(&d, &ext), Ext::On { ours: false });
+        fs::write(d.join("Secure Preferences"), settings(json!({"state": 0}))).unwrap();
+        fs::write(d.join("Preferences"), store(json!({"state": 1}))).unwrap();
+        assert_eq!(ext_state(&d, &ext), Ext::Store);
+        // ...and with both enabled, the unpacked one.
+        fs::write(d.join("Secure Preferences"), settings(json!({"path": "/elsewhere", "state": 1}))).unwrap();
+        assert_eq!(ext_state(&d, &ext), Ext::On { ours: false });
     }
 
     #[test]
@@ -1224,6 +1298,48 @@ mod tests {
         register(&b.manifest_path, &me, false).unwrap();
         let b = inspect(brave(), None, None, udd, &me, &ext, &live);
         assert_eq!(b.status(&ext), Status::Connected);
+    }
+
+    #[test]
+    fn a_profile_with_the_store_extension_needs_nothing_loaded() {
+        let d = tmp("inspect-store");
+        let (udd, me, ext) = (d.join("brave"), d.join("abu"), d.join("ext"));
+        fs::write(&me, "").unwrap();
+        mkdir(&udd.join("Default"));
+        mkdir(&udd.join("Profile 2"));
+        fs::write(
+            udd.join("Local State"),
+            json!({"profile": {"info_cache": {"Default": {"name": "Personal", "user_name": ""}, "Profile 2": {"name": "Work", "user_name": ""}}}}).to_string(),
+        )
+        .unwrap();
+        fs::write(udd.join("Default/Preferences"), settings_for(STORE_EXTENSION_ID, json!({"state": 1}))).unwrap();
+        let live = |install: &str| [Live {
+            browser: "brave".into(),
+            user_data_dir: udd.to_string_lossy().into(),
+            profile_dir: "Default".into(),
+            file_access: Some(false),
+            extension: Some("0.1.0 build aaaaaaaaaaaa".into()),
+            api: Some(API),
+            min_host_api: Some(0),
+            install: Some(install.into()),
+        }];
+        // not connected yet: ready for when it starts, nothing to load or turn on in that profile
+        let b = inspect(brave(), Some("brave".into()), None, udd.clone(), &me, &ext, &[]);
+        register(&b.manifest_path, &me, false).unwrap();
+        let b = inspect(brave(), Some("brave".into()), None, udd.clone(), &me, &ext, &[]);
+        assert_eq!((b.profiles[0].ext, b.profiles[0].label()), (Ext::Store, "Loaded, not connected"));
+        assert_eq!(b.profiles[1].ext, Ext::Missing);
+        assert_eq!(b.next(None), Next::Load(1), "only the other profile still needs the extension");
+        let texts: Vec<String> = b.problems(&ext).into_iter().map(|p| p.text).collect();
+        assert!(texts.contains(&"Extension not loaded in Work".to_string()));
+        assert!(!texts.iter().any(|t| t.contains("another folder") || t.contains("turned off") || t.contains("Personal")), "{texts:?}");
+        // connected through the store's extension: its build differs from this abu's and that is fine; file access is next, with its own ID
+        let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal"));
+        assert_eq!((b.profiles[0].connected, b.profiles[0].fit, b.profiles[0].self_updating), (true, Fit::Fine, true));
+        assert_eq!(b.next(None), Next::FileAccess(0));
+        assert_eq!(b.guide_page(Some(0), Guide::FileAccess), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
+        assert_eq!(b.guide_page(Some(1), Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
+        assert_eq!(b.guide_page(None, Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
     }
 
     #[test]

@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const EXTENSION_ID: &str = "donbilffiffmfmjlggnbhllhgelpdpim";
+/// The ID the Chrome Web Store gave the listed extension.
+const STORE_EXTENSION_ID: &str = "bmmgmgfkcpleokihmkckkpmfkipageam";
 
 type Handler = fn(&str, &Value) -> Result<Value, Value>;
 
@@ -133,12 +135,16 @@ impl Drop for Fixture {
 }
 
 fn fixture_command(root: &std::path::Path, first: &str) -> Command {
+    command_with_path(root, first, std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()))
+}
+
+fn command_with_path(root: &std::path::Path, first: &str, path: String) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_abu"));
     if !first.is_empty() {
         c.arg(first);
     }
     c.env_clear()
-        .env("PATH", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()))
+        .env("PATH", path)
         .env("HOME", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_DATA_HOME", root.join("data"))
@@ -454,4 +460,77 @@ fn mcp_takes_a_held_tab_to_its_browser() {
         let _ = host.kill();
         let _ = host.wait();
     }
+}
+
+/// A throwaway tree with a fake `brave` as the only browser on PATH, whose only profile is "Personal".
+fn browser_tree() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let root = std::env::temp_dir().join(format!("abu-doctor-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let _ = fs::remove_dir_all(&root);
+    for d in ["home", "config", "data", "cache", "state", "run", "bin"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("bin/brave"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(root.join("bin/brave"), fs::Permissions::from_mode(0o755)).unwrap();
+    let udd = root.join("config/BraveSoftware/Brave-Browser");
+    fs::create_dir_all(udd.join("Default")).unwrap();
+    fs::write(udd.join("Local State"), json!({"profile": {"info_cache": {"Default": {"name": "Personal", "user_name": ""}}}}).to_string()).unwrap();
+    root
+}
+
+fn doctor(root: &std::path::Path) -> Value {
+    let o = command_with_path(root, "", root.join("bin").display().to_string()).args(["doctor", "--json"]).stdin(Stdio::null()).output().unwrap();
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("doctor --json isn't JSON ({e}): {}", String::from_utf8_lossy(&o.stdout)))
+}
+
+#[test]
+fn doctor_knows_the_extension_from_the_store_and_rewrites_an_old_host_entry() {
+    let root = browser_tree();
+    let udd = root.join("config/BraveSoftware/Brave-Browser");
+    let abu = |args: &[&str]| command_with_path(&root, "", root.join("bin").display().to_string()).args(args).stdin(Stdio::null()).output().unwrap();
+    let entry = udd.join("NativeMessagingHosts/dev.auren.abu.json");
+    let origins = || serde_json::from_slice::<Value>(&fs::read(&entry).unwrap()).unwrap()["allowed_origins"].clone();
+    let both = json!([format!("chrome-extension://{EXTENSION_ID}/"), format!("chrome-extension://{STORE_EXTENSION_ID}/")]);
+
+    let o = abu(&["setup", "brave", "--no-open"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(origins(), both, "the host entry lets the unpacked extension and the store's connect");
+
+    // Only the store's extension is in the profile: it needs no loading, and doctor says where it came from.
+    fs::write(
+        udd.join("Default/Preferences"),
+        json!({"extensions": {"settings": {STORE_EXTENSION_ID: {"state": 1, "path": format!("{STORE_EXTENSION_ID}/0.1.1_0")}}}}).to_string(),
+    )
+    .unwrap();
+    let d = doctor(&root);
+    let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").expect("brave is listed");
+    assert_eq!(brave["host_entry"], "Registered");
+    assert_eq!(brave["profiles"][0]["extension"], "loaded_from_store");
+    assert_eq!(brave["profiles"][0]["connected"], false);
+    assert_eq!(brave["next"], Value::Null, "nothing to load or reload: {brave}");
+
+    // A host entry from before the store's ID names only the pinned one: doctor says so, and abu setup rewrites it.
+    let mut old: Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    old["allowed_origins"] = json!([format!("chrome-extension://{EXTENSION_ID}/")]);
+    fs::write(&entry, old.to_string()).unwrap();
+    let d = doctor(&root);
+    let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
+    assert_eq!(brave["host_entry"], "Registered for a different extension ID");
+    assert_eq!(brave["next"]["step"], "register");
+    assert!(abu(&["setup", "brave", "--no-open"]).status.success());
+    assert_eq!(origins(), both);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn doctor_still_asks_to_load_the_unpacked_extension_when_a_profile_has_none() {
+    let root = browser_tree();
+    let o = command_with_path(&root, "", root.join("bin").display().to_string()).args(["setup", "brave", "--no-open"]).stdin(Stdio::null()).output().unwrap();
+    assert!(o.status.success());
+    let d = doctor(&root);
+    let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
+    assert_eq!(brave["profiles"][0]["extension"], "not_loaded");
+    assert_eq!(brave["next"]["step"], "load_extension");
+    let _ = fs::remove_dir_all(&root);
 }

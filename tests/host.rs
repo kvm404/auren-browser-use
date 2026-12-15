@@ -14,6 +14,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 const EXTENSION_ID: &str = "donbilffiffmfmjlggnbhllhgelpdpim";
+/// The ID the Chrome Web Store gave the listed extension.
+const STORE_EXTENSION_ID: &str = "bmmgmgfkcpleokihmkckkpmfkipageam";
 const WAIT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------- sandbox
@@ -144,8 +146,13 @@ impl Ext {
 
     /// Spawns the host and completes its startup (probe, policy). Returns the host and the `policy.set` params.
     fn start(sb: &Sandbox) -> (Ext, Value) {
+        Ext::start_as(sb, EXTENSION_ID)
+    }
+
+    /// `start` with the extension installed under `id`.
+    fn start_as(sb: &Sandbox, id: &str) -> (Ext, Value) {
         let mut ext = Ext::spawn(sb);
-        ext.answer_probe(sb);
+        ext.answer_probe_as(sb, id);
         let policy = ext.recv();
         assert_eq!(policy["method"], "policy.set", "expected policy.set after identity, got {policy}");
         ext.reply(&policy, json!({}));
@@ -154,10 +161,14 @@ impl Ext {
 
     /// Plays the extension's identity step: stores the nonce in profile "Profile 2" and describes the profile.
     fn answer_probe(&mut self, sb: &Sandbox) {
+        self.answer_probe_as(sb, EXTENSION_ID);
+    }
+
+    fn answer_probe_as(&mut self, sb: &Sandbox, id: &str) {
         let probe = self.recv();
         assert_eq!(probe["method"], "identity.probe");
         let nonce = probe["params"]["nonce"].as_str().expect("probe without a nonce");
-        let store = sb.udd().join("Profile 2").join("Local Extension Settings").join(EXTENSION_ID);
+        let store = sb.udd().join("Profile 2").join("Local Extension Settings").join(id);
         fs::create_dir_all(&store).unwrap();
         fs::write(store.join("000003.log"), format!("\x01\x02{nonce}\x03")).unwrap();
         fs::write(
@@ -307,6 +318,19 @@ fn startup_publishes_socket_and_sidecar() {
     assert_eq!(side["pid"], ext.child.id());
     assert!(side["instance"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(side["started"].as_u64().is_some_and(|t| t > 0));
+}
+
+#[test]
+fn an_extension_from_the_store_is_identified_like_the_unpacked_one() {
+    let sb = Sandbox::new();
+    let (ext, _) = Ext::start_as(&sb, STORE_EXTENSION_ID);
+    let sock = sb.wait_socket();
+    let side: Value = serde_json::from_slice(&fs::read(sock.with_extension("json")).unwrap()).unwrap();
+    assert_eq!((&side["profile_dir"], &side["profile_name"], &side["email"]), (&json!("Profile 2"), &json!("Work"), &json!("w@example.com")));
+    let mut c = Client::connect(&sb);
+    let r = c.call(json!({"id": 1, "method": "hello", "params": {"session": "auren", "client": "test"}}));
+    assert_eq!(r["result"]["identity"]["profile_dir"], "Profile 2");
+    drop(ext);
 }
 
 #[test]

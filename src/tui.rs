@@ -252,7 +252,7 @@ impl App {
                         if let Some(p) = at {
                             self.opened.insert(b.title(), p);
                         }
-                        let paste = if copied { format!(" {} is on your clipboard: paste it into the address bar.", guide.page()) } else { String::new() };
+                        let paste = if copied { format!(" {} is on your clipboard: paste it into the address bar.", b.guide_page(at, guide)) } else { String::new() };
                         self.say(Tone::Good, format!("Opened a setup page in {name}: {what}.{paste}"));
                     }
                     Err(e) => self.say(Tone::Bad, e),
@@ -702,7 +702,7 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
     let connected: Vec<&str> = b.profiles.iter().filter(|p| p.connected).map(|p| &*p.profile.name).collect();
     if !connected.is_empty() {
         out.extend(good(&format!("Connected in {}: agents can use it", connected.join(", ")), w));
-    } else if b.manifest == Manifest::Ok && b.profiles.iter().any(|p| matches!(p.ext, Ext::On { .. })) {
+    } else if b.manifest == Manifest::Ok && b.profiles.iter().any(|p| matches!(p.ext, Ext::On { .. } | Ext::Store)) {
         out.extend(good(&format!("Extension loaded. Start {name} and agents can use it"), w));
     }
     for p in b.problems(&scan.ext_dir).into_iter().filter(|p| p.level == Level::Info) {
@@ -771,7 +771,7 @@ fn profile_row(p: &setup::ProfileState, w: usize) -> Line<'static> {
         (true, _) if p.fit == setup::Fit::UpdateExtension => ("Older build", color(Color::Yellow)),
         (true, _) if p.fit == setup::Fit::UpdateAbu => ("abu older", color(Color::Yellow)),
         (true, _) => ("Connected", color(Color::Green)),
-        (_, Ext::On { .. }) => ("Loaded", Style::new()),
+        (_, Ext::On { .. } | Ext::Store) => ("Loaded", Style::new()),
         (_, Ext::Disabled) => ("Turned off", color(Color::Yellow)),
         (_, Ext::Missing) => ("Not loaded", dim()),
     };
