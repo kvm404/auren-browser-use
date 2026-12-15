@@ -705,6 +705,9 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
     } else if b.manifest == Manifest::Ok && b.profiles.iter().any(|p| matches!(p.ext, Ext::On { .. } | Ext::Store)) {
         out.extend(good(&format!("Extension loaded. Start {name} and agents can use it"), w));
     }
+    for p in b.profiles.iter().filter(|p| p.twin) {
+        out.extend(todo(&format!("Both copies of the extension are on in {}: only one can connect. {}", p.profile.name, setup::TWIN_REMEDY), w));
+    }
     for p in b.problems(&scan.ext_dir).into_iter().filter(|p| p.level == Level::Info) {
         out.extend(item("·", dim(), &format!("{}. {}", p.text, p.fix), w, dim()));
     }
@@ -768,6 +771,7 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
 
 fn profile_row(p: &setup::ProfileState, w: usize) -> Line<'static> {
     let (state, style) = match (p.connected, p.ext) {
+        _ if p.twin => ("Both copies on", color(Color::Yellow)),
         (true, _) if p.fit == setup::Fit::UpdateExtension => ("Older build", color(Color::Yellow)),
         (true, _) if p.fit == setup::Fit::UpdateAbu => ("abu older", color(Color::Yellow)),
         (true, _) => ("Connected", color(Color::Green)),
@@ -911,6 +915,7 @@ mod tests {
             file_access: connected.then_some(true),
             fit: setup::Fit::Fine,
             self_updating: false,
+            twin: false,
         }
     }
 
