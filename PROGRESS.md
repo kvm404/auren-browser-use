@@ -389,6 +389,22 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   IDs are covered by unit and integration tests with the extension's files placed under each ID, not by a browser
   that installed it from the store.
 - A store submission waits for the 0.1.1 release: a reviewer following docs/store-listing.md runs `abu setup`.
+- One profile serves one extension copy (the host's socket and lock are keyed by browser and profile). With the
+  unpacked extension and the store's both on in one profile, one of them connects and the other reconnects forever,
+  and its popup can flash Ready. abu detects it (`ProfileState.twin`, both IDs enabled) and says so in doctor, in
+  `abu setup`, in `doctor --json` (`twin`, step `remove_one_copy`) and in the TUI; the remedy is to turn off or
+  remove the unpacked copy. When both are on and the store copy is the live one, the file-access guidance may still
+  name the unpacked copy: the twin problem asks for one to go first, so nothing more is built around it.
+
+### Known gaps (2026-12-15)
+- `Next::Load(n)` can still steer someone with the store copy to load the unpacked extension into another empty
+  profile when nothing is connected yet (load comes before turn-on in `BrowserState::next`).
+- The TUI's profile row shows "Older build" / "abu older" without the remedy text that `abu doctor` and `abu setup`
+  print.
+- The popup's "Get abu" link lands on a quick start whose step 2 is for unpacked installs. The README needs a short
+  "installed from the Chrome Web Store" path, once the listing is live (not before).
+- The twin step is only `next` when nothing else is: if another profile still needs loading or reloading, the twin
+  shows in `doctor`'s problems and in the profile's `twin` field, not in `next`.
 
 ## Next step
 
