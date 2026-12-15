@@ -534,3 +534,39 @@ fn doctor_still_asks_to_load_the_unpacked_extension_when_a_profile_has_none() {
     assert_eq!(brave["next"]["step"], "load_extension");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn setup_and_doctor_say_when_both_copies_of_the_extension_are_on() {
+    let root = browser_tree();
+    let udd = root.join("config/BraveSoftware/Brave-Browser");
+    let path = || root.join("bin").display().to_string();
+    let abu = |args: &[&str]| command_with_path(&root, "", path()).args(args).stdin(Stdio::null()).output().unwrap();
+    assert!(abu(&["setup", "brave", "--no-open"]).status.success());
+    let prefs = |pinned: Value, store: Value| {
+        fs::write(udd.join("Default/Preferences"), json!({"extensions": {"settings": {EXTENSION_ID: pinned, STORE_EXTENSION_ID: store}}}).to_string()).unwrap()
+    };
+
+    // The unpacked copy and the store's are both on: only one of them can connect, and both tools say so.
+    prefs(json!({"state": 1}), json!({"state": 1}));
+    let d = doctor(&root);
+    let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
+    assert_eq!(brave["profiles"][0]["twin"], true);
+    assert_eq!(brave["next"]["step"], "remove_one_copy");
+    assert_eq!(brave["next"]["profile"], "Personal");
+    assert!(brave["next"]["note"].as_str().unwrap().contains("Turn off or remove the unpacked one"), "{brave}");
+    let o = abu(&["setup", "brave", "--no-open"]);
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert!(said.contains("both copies of the extension are on in Personal") && said.contains("Turn off or remove the unpacked one"), "{said}");
+    let human = String::from_utf8_lossy(&abu(&["doctor"]).stdout).into_owned();
+    assert!(human.contains("Both copies of the extension are on in Personal: only one can connect"), "{human}");
+
+    // One of them turned off: nothing to say.
+    prefs(json!({"state": 1}), json!({"state": 1, "disable_reasons": [1]}));
+    let d = doctor(&root);
+    let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
+    assert_eq!(brave["profiles"][0]["twin"], false);
+    assert_eq!(brave["next"], Value::Null);
+    let said = String::from_utf8_lossy(&abu(&["setup", "brave", "--no-open"]).stdout).into_owned();
+    assert!(!said.contains("both copies"), "{said}");
+    let _ = fs::remove_dir_all(&root);
+}

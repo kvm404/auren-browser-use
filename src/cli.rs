@@ -578,14 +578,17 @@ pub fn setup(browser: Option<&str>, force: bool, open: bool) -> Result<(), Strin
             setup::Next::Reload(i) => (pick(i), setup::Guide::Reload, "update the extension", vec!["Open chrome://extensions.".into(), "Click Reload on Auren Browser Use.".into()]),
             setup::Next::FileAccess(i) => (pick(i), setup::Guide::FileAccess, "allow file access (uploads need it)", vec![format!("Open {}.", b.guide_page(Some(i), setup::Guide::FileAccess)), "Turn on Allow access to file URLs.".into()]),
             _ if b.connected() > 0 => {
-                match b.version_step() {
-                    Some((i, _, remedy)) => println!("{name}: connected, but the versions in {} don't fit. {remedy}", b.profiles[i].profile.name),
+                match b.manual_step() {
+                    Some((i, step, remedy)) => println!("{name}: connected, but {}. {remedy}", trouble(&b.profiles[i].profile.name, step)),
                     None => println!("{name}: connected"),
                 }
                 continue;
             }
             _ => {
-                println!("{name}: ready; start it and agents can use it");
+                match b.manual_step() {
+                    Some((i, step, remedy)) => println!("{name}: ready, but {}. {remedy}", trouble(&b.profiles[i].profile.name, step)),
+                    None => println!("{name}: ready; start it and agents can use it"),
+                }
                 continue;
             }
         };
@@ -647,6 +650,11 @@ pub fn doctor(as_json: bool) -> bool {
     ok
 }
 
+/// What is wrong in a profile for a manual step of `manual_step`, as a clause after "but".
+fn trouble(profile: &str, step: &str) -> String {
+    if step == "remove_one_copy" { format!("both copies of the extension are on in {profile}") } else { format!("the versions in {profile} don't fit") }
+}
+
 /// The whole setup state for an agent to read: what's there, and each next step with who does it.
 fn doctor_json(scan: &setup::Scan) -> Value {
     use setup::{Ext, Next};
@@ -656,7 +664,7 @@ fn doctor_json(scan: &setup::Scan) -> Value {
         .map(|b| {
             let profile = |i: usize| b.profiles[i].profile.name.clone();
             let next = match b.next(None) {
-                Next::Done => match b.version_step() {
+                Next::Done => match b.manual_step() {
                     Some((i, step, remedy)) => json!({"step": step, "profile": profile(i), "by": "user", "note": remedy}),
                     None => Value::Null,
                 },
@@ -680,6 +688,7 @@ fn doctor_json(scan: &setup::Scan) -> Value {
                     "name": p.profile.name,
                     "extension": match p.ext { Ext::Missing => "not_loaded", Ext::Disabled => "turned_off", Ext::On { ours: true } => "loaded", Ext::On { ours: false } => "loaded_from_another_folder", Ext::Store => "loaded_from_store" },
                     "connected": p.connected,
+                    "twin": p.twin,
                     "file_access": p.file_access,
                     "older_build": p.fit == setup::Fit::UpdateExtension,
                     "abu_older": p.fit == setup::Fit::UpdateAbu,

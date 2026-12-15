@@ -81,6 +81,9 @@ pub struct ProfileState {
     pub fit: Fit,
     /// The extension updates itself (it came from the store), so reloading its files would not help.
     pub self_updating: bool,
+    /// Both copies of the extension (the unpacked one and the store's) are on in this profile. A profile's host
+    /// takes one lock, so only one copy connects and the other keeps reconnecting.
+    pub twin: bool,
 }
 
 impl ProfileState {
@@ -149,6 +152,8 @@ pub const MIN_EXTENSION_API: u32 = 0;
 
 /// What to do when the extension is from the store (it updates itself) and older than this abu needs.
 const STORE_REMEDY: &str = "Your browser updates it by itself. To do it now, open chrome://extensions, turn on Developer mode and click Update.";
+/// What to do when both copies of the extension are on in one profile.
+pub const TWIN_REMEDY: &str = "Turn off or remove the unpacked one in chrome://extensions (the store copy updates itself).";
 /// What to do when abu is older than the extension needs. The browser starts abu, so it must start it again.
 const ABU_REMEDY: &str = "Update abu on this computer (see Updating in the README), then restart the browser so it starts the new one.";
 
@@ -384,9 +389,11 @@ pub fn inspect(
             let hit = live.iter().find(|l| {
                 l.browser == kind.key && l.profile_dir == profile.dir && same_dir(Path::new(&l.user_data_dir), &user_data_dir)
             });
-            let ext = ext_state(&user_data_dir.join(&profile.dir), ext_dir);
+            let dir = user_data_dir.join(&profile.dir);
+            let ext = ext_state(&dir, ext_dir);
             let fit = hit.map_or(Fit::Fine, Live::fit);
-            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), fit, self_updating: hit.is_some_and(Live::updates_itself) }
+            let twin = both_on(&dir, ext_dir);
+            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), fit, self_updating: hit.is_some_and(Live::updates_itself), twin }
         })
         .collect();
     BrowserState {
@@ -470,6 +477,11 @@ pub fn ext_state(profile_dir: &Path, ext_dir: &Path) -> Ext {
         }
     }
     found
+}
+
+/// Both copies of the extension are enabled in a profile folder.
+fn both_on(profile_dir: &Path, ext_dir: &Path) -> bool {
+    EXTENSION_IDS.iter().all(|id| matches!(ext_state_of(profile_dir, ext_dir, id), Ext::On { .. } | Ext::Store))
 }
 
 /// One extension ID in a profile folder: Secure Preferences first (where unpacked extensions are kept), then Preferences.
@@ -654,13 +666,17 @@ pub enum Next {
 }
 
 impl BrowserState {
-    /// A connected profile whose versions don't fit and that `next` has no guide for: its step name and remedy.
-    /// (An unpacked extension that needs a reload has `Next::Reload`.)
-    pub fn version_step(&self) -> Option<(usize, &'static str, &'static str)> {
-        self.profiles.iter().enumerate().find_map(|(i, p)| match (p.fit, p.self_updating) {
-            (Fit::UpdateAbu, _) => Some((i, "update_abu", ABU_REMEDY)),
-            (Fit::UpdateExtension, true) => Some((i, "update_extension", STORE_REMEDY)),
-            _ => None,
+    /// A profile with something wrong that `next` has no guide for: its index, step name and remedy. Both copies of
+    /// the extension being on comes first, then versions that don't fit in a connected profile. (An unpacked
+    /// extension that needs a reload has `Next::Reload`.)
+    pub fn manual_step(&self) -> Option<(usize, &'static str, &'static str)> {
+        let twin = self.profiles.iter().position(|p| p.twin).map(|i| (i, "remove_one_copy", TWIN_REMEDY));
+        twin.or_else(|| {
+            self.profiles.iter().enumerate().find_map(|(i, p)| match (p.fit, p.self_updating) {
+                (Fit::UpdateAbu, _) => Some((i, "update_abu", ABU_REMEDY)),
+                (Fit::UpdateExtension, true) => Some((i, "update_extension", STORE_REMEDY)),
+                _ => None,
+            })
         })
     }
 
@@ -829,6 +845,9 @@ impl BrowserState {
                 format!("Extension loads from another folder in {}", which(n, p)),
                 format!("It works, but won't update with abu. To switch, remove it and load {}.", tilde(ext_dir)),
             );
+        }
+        if let Some((n, p)) = pick(&|p| p.twin) {
+            add(Level::Action, format!("Both copies of the extension are on in {}: only one can connect", which(n, p)), TWIN_REMEDY.into());
         }
         if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             add(
@@ -1136,6 +1155,7 @@ mod tests {
             file_access: Some(true),
             fit,
             self_updating,
+            twin: false,
         };
         let b = |profiles: Vec<ProfileState>| BrowserState {
             kind: brave(),
@@ -1147,12 +1167,17 @@ mod tests {
             unsupported: None,
             profiles,
         };
-        assert_eq!(b(vec![p(Fit::Fine, false)]).version_step(), None);
-        assert_eq!(b(vec![p(Fit::UpdateExtension, false)]).version_step(), None); // that one has Next::Reload
-        assert_eq!(b(vec![p(Fit::UpdateExtension, true)]).version_step().map(|(i, s, _)| (i, s)), Some((0, "update_extension")));
+        assert_eq!(b(vec![p(Fit::Fine, false)]).manual_step(), None);
+        assert_eq!(b(vec![p(Fit::UpdateExtension, false)]).manual_step(), None); // that one has Next::Reload
+        assert_eq!(b(vec![p(Fit::UpdateExtension, true)]).manual_step().map(|(i, s, _)| (i, s)), Some((0, "update_extension")));
         let two = b(vec![p(Fit::Fine, false), p(Fit::UpdateAbu, false)]);
-        assert_eq!(two.version_step().map(|(i, s, _)| (i, s)), Some((1, "update_abu")));
-        assert!(two.version_step().unwrap().2.contains("restart the browser"));
+        assert_eq!(two.manual_step().map(|(i, s, _)| (i, s)), Some((1, "update_abu")));
+        assert!(two.manual_step().unwrap().2.contains("restart the browser"));
+        // both copies of the extension on comes before a version that doesn't fit, even in a later profile
+        let twin = b(vec![p(Fit::Fine, false), ProfileState { twin: true, ..p(Fit::UpdateAbu, false) }]);
+        assert_eq!(twin.manual_step().map(|(i, s, _)| (i, s)), Some((1, "remove_one_copy")));
+        let both = b(vec![p(Fit::UpdateAbu, false), ProfileState { twin: true, ..p(Fit::Fine, false) }]);
+        assert_eq!(both.manual_step().map(|(i, s, r)| (i, s, r)), Some((1, "remove_one_copy", TWIN_REMEDY)));
     }
 
     #[test]
@@ -1340,6 +1365,42 @@ mod tests {
         assert_eq!(b.guide_page(Some(0), Guide::FileAccess), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
         assert_eq!(b.guide_page(Some(1), Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
         assert_eq!(b.guide_page(None, Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
+    }
+
+    #[test]
+    fn both_copies_of_the_extension_on_in_one_profile_is_a_twin() {
+        let d = tmp("twin");
+        let (udd, me, ext) = (d.join("brave"), d.join("abu"), d.join("ext"));
+        fs::write(&me, "").unwrap();
+        let dirs = ["Default", "Profile 2", "Profile 3", "Profile 4", "Profile 5"];
+        for dir in dirs {
+            mkdir(&udd.join(dir));
+        }
+        let info: Value = dirs.iter().map(|d| (d.to_string(), json!({"name": format!("P-{d}"), "user_name": ""}))).collect::<serde_json::Map<_, _>>().into();
+        fs::write(udd.join("Local State"), json!({"profile": {"info_cache": info}}).to_string()).unwrap();
+        let both = |pinned: Value, store: Value| json!({"extensions": {"settings": {EXTENSION_ID: pinned, STORE_EXTENSION_ID: store}}}).to_string();
+        let on = || json!({"state": 1});
+        let off = || json!({"state": 1, "disable_reasons": [1]});
+        fs::write(udd.join("Default/Preferences"), both(on(), on())).unwrap(); // both on: a twin
+        fs::write(udd.join("Profile 2/Preferences"), settings_for(STORE_EXTENSION_ID, on())).unwrap(); // only the store's
+        fs::write(udd.join("Profile 3/Preferences"), both(on(), off())).unwrap(); // unpacked on, store's turned off
+        fs::write(udd.join("Profile 4/Preferences"), both(off(), on())).unwrap(); // store's on, unpacked turned off
+        fs::write(udd.join("Profile 5/Secure Preferences"), settings(on())).unwrap(); // only the unpacked one
+        let b = inspect(brave(), Some("brave".into()), None, udd, &me, &ext, &[]);
+        let twins: Vec<bool> = b.profiles.iter().map(|p| p.twin).collect();
+        let order: Vec<&str> = b.profiles.iter().map(|p| p.profile.dir.as_str()).collect();
+        let at = |dir: &str| twins[order.iter().position(|d| *d == dir).unwrap()];
+        assert_eq!([at("Default"), at("Profile 2"), at("Profile 3"), at("Profile 4"), at("Profile 5")], [true, false, false, false, false]);
+        assert_eq!(b.manual_step().map(|(i, s, r)| (b.profiles[i].profile.dir.clone(), s, r)), Some(("Default".into(), "remove_one_copy", TWIN_REMEDY)));
+        let problem = b.problems(&ext).into_iter().find(|p| p.text.starts_with("Both copies")).expect("a problem about the twin");
+        assert_eq!(problem.text, "Both copies of the extension are on in P-Default: only one can connect");
+        assert_eq!(problem.level, Level::Action);
+        assert!(problem.fix.contains("Turn off or remove the unpacked one") && problem.fix.contains("store copy updates itself"), "{}", problem.fix);
+        // with none of them a twin there is nothing to say
+        let mut single = b.clone();
+        single.profiles.retain(|p| !p.twin);
+        assert!(!single.problems(&ext).iter().any(|p| p.text.starts_with("Both copies")));
+        assert_eq!(single.manual_step(), None);
     }
 
     #[test]
