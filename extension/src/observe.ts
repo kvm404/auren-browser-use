@@ -3,7 +3,7 @@
  * return it as a line diff against that baseline (or in full). docs/architecture.md, Page model.
  */
 import { cdp, generation, onCdpEvent, openDialog } from "./debugger";
-import { frames, inFrame, mainFrame, navigated, sleep } from "./element";
+import { frameAllowed, frames, inFrame, mainFrame, navigated, sleep } from "./element";
 import { fail } from "./errors";
 import { allows } from "./policy";
 import * as refs from "./refs";
@@ -100,8 +100,8 @@ const FETCHES_MS = 1500;
 /**
  * Waits up to 150 ms for a navigation to start (or expects one), then for its load (10 s), then for 150 ms
  * without DOM changes (at most 2 s). When it's quiet with a fetch/XHR request the action started still out,
- * waits for the requests (FETCHES_MS in all) and for quiet again. A dialog ends the wait. True when the page
- * got quiet. If the debugger was re-attached meanwhile (its events were lost), the tab's own load state says
+ * waits for the requests (FETCHES_MS in all) and for quiet again. A dialog ends the wait, and so does a page the
+ * site lists block (nothing runs in it). True when the page got quiet. If the debugger was re-attached meanwhile (its events were lost), the tab's own load state says
  * when it's loaded.
  */
 export async function settle(tab: number, w: Watch, expectNav = false): Promise<boolean> {
@@ -123,7 +123,9 @@ export async function settle(tab: number, w: Watch, expectNav = false): Promise<
     let fetches = 0; // when waiting for requests stops
     for (let i = 0; i < 2 && !dialog(); ) {
       // Capped here too: page timers can be throttled far past the page-side cap.
-      const r = await Promise.race([inFrame(tab, mainFrame(await frames(tab)), QUIET).catch(() => null), sleep(2500).then(() => false)]);
+      const fs = await frames(tab);
+      if (!frameAllowed(mainFrame(fs), fs)) return false; // a redirect or a click can land on a blocked site: nothing of ours runs there
+      const r = await Promise.race([inFrame(tab, mainFrame(fs), QUIET).catch(() => null), sleep(2500).then(() => false)]);
       if (typeof r === "boolean") {
         const out = () => w.fetching.size > 0 && generation(tab) === w.gen;
         if (!r || dialog() || !out() || (fetches && Date.now() >= fetches)) return r && !dialog();
