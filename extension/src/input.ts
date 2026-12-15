@@ -153,6 +153,14 @@ async function pressAt(tab: number, x: number, y: number, o: ReturnType<typeof c
   }
 }
 
+/**
+ * `check` for a press at (x, y): the press's own move there lets the page react (it can bring a blocked frame up
+ * under the pointer), so the frame under the pointer is judged again before the button goes down. The page has seen
+ * the move, so this never says `applied: "no"`.
+ */
+const frameUnder = (tab: number, x: number, y: number) => async () =>
+  el.frameAt(tab, await el.frames(tab), x, y).catch((e: AbuError) => Promise.reject(new AbuError(e.code, e.message, "unknown", e.data)));
+
 /** Reads the watch after a press: a target that changed, or a press that landed elsewhere, is an error. */
 async function pressed(armed: el.Armed, hadExpect: boolean): Promise<boolean> {
   const d = await armed.state();
@@ -269,12 +277,8 @@ export function click(tab: number, session: string, p: P) {
         if (!(await el.callOn(tab, t, `function() { if (!${armed.holds}) return false; this.click(); return true; }`))) changedBefore(p.expect !== undefined);
       } else {
         sent();
-        // A point click judges the frame under the point again before the button goes down: the move there can bring
-        // a blocked frame up under it. The page has seen the move, so this never says `applied: "no"`.
-        const recheck = at ? async () => el.frameAt(tab, await el.frames(tab), at.x, at.y)
-          .catch((e: AbuError) => Promise.reject(new AbuError(e.code, e.message, "unknown", e.data))) : undefined;
         const press = async (to: { x: number; y: number }) =>
-          (await pressAt(tab, to.x, to.y, opts, recheck)) === "done" ? await pressed(armed!, p.expect !== undefined) : true;
+          (await pressAt(tab, to.x, to.y, opts, frameUnder(tab, to.x, to.y))) === "done" ? await pressed(armed!, p.expect !== undefined) : true;
         delivered = await press(to).catch(async (e) => {
           // The element moved from under the press, as it does when the browser's "started debugging" bar appears just
           // after abu attaches. Once more, but only if nothing at all reached it: it may act on pointerdown alone.
@@ -531,7 +535,7 @@ export function type(tab: number, session: string, p: P) {
       armed = await el.arm(tab, session, t, p.expect, { types: [...CLICK_EVENTS, ...KEY_EVENTS], focus: true, typing: true, hovered: Boolean(to) });
       if (to) {
         sent();
-        if ((await pressAt(tab, to.x, to.y, clickOptions({}))) === "dialog") return await unchecked();
+        if ((await pressAt(tab, to.x, to.y, clickOptions({}), frameUnder(tab, to.x, to.y))) === "dialog") return await unchecked();
         await pressed(armed, hadExpect).catch((e) => (e instanceof AbuError && e.code === "not_hit" ? false : Promise.reject(e)));
       }
       const focusOf = async (force: boolean) => {

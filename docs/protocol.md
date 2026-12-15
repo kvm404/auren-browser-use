@@ -282,7 +282,8 @@ couldn't be observed (a dialog is open, or the page may not be read); `text` is 
 taken once the page settled: any navigation the action started has loaded, then the DOM was quiet for 150 ms;
 if fetch/XHR requests the page started during the action are still out then, abu waits for them (1.5 s at most
 in all) and for quiet again, so a click that loads something shows what it loaded. `settled: false`: the page
-didn't get quiet in time (the observation is what it showed then).
+didn't get quiet in time (the observation is what it showed then), or the page is one the site lists block: nothing
+of abu's runs in such a page, so a redirect or a click that lands on one gives `settled: false` and `kind: "none"`.
 
 `input.click`, `input.type` and `input.press` take `observe?: true`; a value that isn't `true` or `false` is
 `bad_request`. `observe: false` is for a caller that reads the page itself: the action is the same (guards,
@@ -308,9 +309,10 @@ page, else `"unknown"` (with every candidate in `candidates`). `download` is `nu
 `{tab, x, y}` (viewport CSS px, instead of `ref`) clicks a point: the frame there must be one the site lists allow
 (`blocked_site`, `unsupported_page` otherwise, nothing sent), and `hit` reports what the point landed on,
 `{role, name, ref?}` (the nearest element a snapshot would name; `ref` when the last snapshot gave it one) so a
-caller can see a miss. The frame there is checked again with the pointer on the point, before each press: when the
-move brought a frame up that isn't allowed, nothing is pressed (the same errors, `applied: "unknown"`: the page saw
-the move). Offered over MCP unless config.toml says `mcp_coordinates = false`.
+caller can see a miss. Offered over MCP unless config.toml says `mcp_coordinates = false`.
+With a ref or a point, the frame under the pointer is checked again with the pointer there, before each press: when
+the move brought a frame up that isn't allowed, nothing is pressed (the same errors, `applied: "unknown"`: the page
+saw the move). The press that puts the focus in a field for `input.type` is checked the same way.
 `force: true` clicks the ref'd element by script (`element.click()`, no pointer) even when something covers it
 or it isn't visible: the site lists, the ref's stale check and the guards still hold. The result has
 `forced: true` and `covered_by` when abu could name what a real click would have hit. It needs a ref and a

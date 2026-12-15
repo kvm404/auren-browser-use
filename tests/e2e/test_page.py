@@ -753,6 +753,31 @@ class BlockedDocuments(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(got(), ["ready"], "pressed inside the blocked frame")
 
+    def trap_by_ref(self) -> tuple[int, str]:
+        """trap-ref.html once its blocked frame has loaded, and its snapshot."""
+        tab = self.c.call("tabs.open", url=self.b.url("trap-ref.html"), new_tab=True)["tab"]
+        self.addCleanup(self.close_if_ours, tab)
+        end = time.monotonic() + 10
+        while self.eval(tab, "got") != ["ready"]:
+            self.assertLess(time.monotonic(), end, "the frame never loaded")
+            time.sleep(0.1)
+        return tab, self.c.call("page.snapshot", tab=tab, interactive=True)["snapshot"]
+
+    def test_a_ref_click_stops_when_a_blocked_frame_comes_up_under_the_pointer(self):
+        # The press's own move onto the element is what brings the frame up, after the element was checked.
+        tab, snap = self.trap_by_ref()
+        e = self.fails("blocked_site", "input.click", tab=tab, ref=ref(snap, "button", "Harmless"))
+        self.assertEqual(e.applied, "unknown")              # the page saw the move
+        time.sleep(0.3)
+        self.assertEqual(self.eval(tab, "got"), ["ready"], "pressed inside the blocked frame")
+
+    def test_the_press_that_focuses_a_field_stops_when_a_blocked_frame_comes_up_under_the_pointer(self):
+        tab, snap = self.trap_by_ref()
+        e = self.fails("blocked_site", "input.type", tab=tab, ref=ref(snap, "textbox", "Name"), text="Ann")
+        self.assertEqual(e.applied, "unknown")
+        time.sleep(0.3)
+        self.assertEqual(self.eval(tab, "got"), ["ready"], "pressed inside the blocked frame")
+
     def test_frame_moving_to_a_blocked_site_mid_read(self):
         # The frame goes back and forth between an allowed and a blocked site while the page is read: a read whose
         # frame got another document is thrown away, never returned under the old document's verdict.

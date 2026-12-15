@@ -171,7 +171,8 @@ removes them on exit only if they are still its own (same inode, same instance i
 - **Settling** (before an observation): wait up to 150 ms for a navigation to start; if one did, wait for its
   load up to 10 s; then wait for 150 ms without DOM mutations, at most 2 s. Fetch/XHR requests started since
   the action began (Network is enabled only meanwhile) are waited for, 1.5 s at most, then quiet again. A dialog
-  opening ends the wait. The result says `settled: true | false`.
+  opening ends the wait, and so does a page the site lists block: the quiet check isn't run in it. The result says
+  `settled: true | false`.
 - **Read-back checks**: `type` re-reads the field and compares (it never echoes a password field's value);
   `click` reports whether the press reached the element: a hit test at the point before pressing, then a
   watch on the trusted events there, kept in an isolated world (`Page.createIsolatedWorld`) where page code

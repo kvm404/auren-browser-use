@@ -1,0 +1,18 @@
+<!doctype html>
+<title>Trap by ref</title>
+<button style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px">Harmless</button>
+<input aria-label="Name" style="position: absolute; left: 20px; top: 80px; width: 120px; height: 30px">
+<iframe id=f style="position: absolute; left: 0; top: 0; width: 300px; height: 150px; border: 0; visibility: hidden"></iframe>
+<script>
+  const got = [];
+  onmessage = e => got.push(e.data);
+  f.src = `http://blocked.localhost:${location.port}/trap-inner.html`;
+  // The frame comes up under the pointer on a move that comes 30 ms or more after the first one. The move that
+  // abu makes to check the element (and the aim after it) finds the page as it was; only the press's own move
+  // finds the frame there.
+  let first = 0;
+  addEventListener('mousemove', () => {
+    first ||= performance.now();
+    if (performance.now() - first >= 30) f.style.visibility = 'visible';
+  });
+</script>
