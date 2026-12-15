@@ -91,10 +91,12 @@ class Popup(unittest.TestCase):
         with Browser(args=("--remote-debugging-port=0",)) as b:
             missing = {**BASE, "conn": "missing", "about": None, "policy": None,
                        "error": "Specified native messaging host not found."}
-            [t] = popup(b, {"fixture": missing}, {"text": True}, *shots("missing"))
+            [t, link] = popup(b, {"fixture": missing}, {"text": True}, {"href": ".notice a"}, *shots("missing"))
             self.assertIn("abu isn't set up for this browser", t)
             self.assertIn("abu setup", t)
             self.assertNotIn("Rules", t)
+            self.assertIn("Get abu", t)                           # and where to get it
+            self.assertEqual(link, "https://github.com/kvm404/auren-browser-use#quick-start")
 
             stopped = {**BASE, "conn": "stopped", "error": "Native host has exited."}
             [t] = popup(b, {"fixture": stopped}, {"text": True}, *shots("stopped"))

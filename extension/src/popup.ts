@@ -188,7 +188,10 @@ function draw(s: State) {
   const parts: Kid[] = [];
   if (s.conn === "missing") {
     setState("Not set up", "off");
-    parts.push(notice("off", "abu isn't set up for this browser", "Run this in a terminal, then come back here.",
+    parts.push(notice("off", "abu isn't set up for this browser",
+      h("p", {}, "This extension needs the abu program on your computer. ",
+        h("a", { href: "https://github.com/kvm404/auren-browser-use#quick-start", target: "_blank", rel: "noreferrer" }, "Get abu"),
+        ", then run this in a terminal and come back here."),
       command("abu setup"),
       h("p", { class: "soft small" }, s.error ? `The browser says: ${s.error}` : ""),
       h("div", { class: "actions" }, h("button", { type: "button", class: "primary", "data-key": "retry", click: retry }, "Try again"))));

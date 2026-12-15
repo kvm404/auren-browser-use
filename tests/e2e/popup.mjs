@@ -2,6 +2,7 @@
 //   node popup.mjs <user-data-dir> <extension id> <steps.json>
 // Steps run in one popup tab, in order:
 //   {"text": true}                          → prints {"text": <body innerText>}
+//   {"href": "<css selector>"}              → prints {"text": <the link's address>} ("" if there is none)
 //   {"click": "<css selector>"}             → clicks it (fails if missing)
 //   {"wait": "<text>", "gone"?: true}       → until the body shows (or no longer shows) the text, 10 s at most
 //   {"shot": "<png path>", "dark"?: bool}   → screenshot of the popup at its own size
@@ -60,6 +61,7 @@ const until = async (test) => {
 
 for (const step of steps.slice(i)) {
   if (step.text) console.log(JSON.stringify({ text: await js("document.body.innerText") }));
+  if (step.href) console.log(JSON.stringify({ text: await js(`document.querySelector(${JSON.stringify(step.href)})?.href ?? ""`) }));
   if (step.click) {
     const ok = await js(`(() => { const e = document.querySelector(${JSON.stringify(step.click)}); if (!e) return false; e.click(); return true; })()`);
     if (!ok) throw new Error(`no element ${step.click}`);
