@@ -1176,6 +1176,19 @@ mod tests {
     }
 
     #[test]
+    fn both_copies_of_the_extension_on_show_in_the_row_and_the_panel() {
+        let mut twin = profile(0, "Me", "", Ext::Store, true);
+        twin.twin = true;
+        let out = render(&app(vec![browser("brave", Manifest::Ok, vec![twin, profile(1, "Work", "", Ext::Store, true)])]), 100, 30);
+        assert!(out.contains("Both copies on"), "{out}");
+        assert!(out.contains("Both copies of the extension are on in Me: only one can connect"), "{out}");
+        assert!(out.contains("Turn off or remove the unpacked one"), "{out}");
+        assert_eq!(out.matches("Both copies on").count(), 1, "only the profile that has both: {out}");
+        let ok = render(&app(vec![browser("brave", Manifest::Ok, vec![profile(0, "Me", "", Ext::Store, true)])]), 100, 30);
+        assert!(!ok.contains("Both copies"), "{ok}");
+    }
+
+    #[test]
     fn keys() {
         let mut a = sample();
         press(&mut a, KeyCode::Char('j'));
