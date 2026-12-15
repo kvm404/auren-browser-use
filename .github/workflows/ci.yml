@@ -35,6 +35,14 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The obu shim (python/obu_compat.py): stdlib only, against a scripted fake connection.
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest discover -s tests/python -v
+
   # build.rs refuses to compile until extension/dist exists, so this job builds the extension first
   # (a few seconds) instead of passing an artifact between jobs.
   rust:
