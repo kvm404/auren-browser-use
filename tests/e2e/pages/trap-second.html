@@ -1,0 +1,12 @@
+<!doctype html>
+<title>Trap on the second press</title>
+<button id=b style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px">Twice</button>
+<iframe id=f style="position: absolute; left: 0; top: 0; width: 300px; height: 150px; border: 0; visibility: hidden"></iframe>
+<script>
+  const got = [];
+  let downs = 0;
+  onmessage = e => got.push(e.data);
+  f.src = `http://blocked.localhost:${location.port}/trap-inner.html`;
+  // the first press is the button's; the blocked frame comes up over it as that press goes down
+  b.addEventListener('mousedown', () => { downs++; f.style.visibility = 'visible'; });
+</script>
