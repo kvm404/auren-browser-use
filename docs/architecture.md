@@ -87,6 +87,10 @@ The host finds out exactly which browser and profile it serves, once, at startup
    hold it (experiment E1: found within 3 ms). A LevelDB log record can split a value across a 32 KiB block
    boundary, so a miss is retried with a fresh nonce, three times. Still no match, or more than one, is an
    error the status screen shows, never a guess.
+   The host's socket and lock are keyed by browser and profile, so **one profile serves one extension copy**: with
+   the unpacked extension and the store's both enabled in the same profile, whichever host takes the lock serves
+   it, and the other copy's host exits after its first messages, so that copy reconnects forever. `abu doctor` and
+   `abu setup` flag it (a "twin") and ask for one of them to be turned off or removed.
 3. **Names**: `Local State` → `profile.info_cache[<folder>]` gives the profile's name and account email
    (`user_name`); the extension's `getProfileUserInfo` email, if granted, wins.
 
