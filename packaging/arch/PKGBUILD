@@ -9,6 +9,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc='Lets AI agents work in your real browser: the host, command line and MCP server for the Auren Browser Use extension'
 arch=('x86_64')
+options=('!debug')   # a prebuilt binary: makepkg shouldn't make an abu-bin-debug package from it
 url='https://github.com/kvm404/auren-browser-use'
 license=('MIT')
 depends=('glibc' 'gcc-libs')

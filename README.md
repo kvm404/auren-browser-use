@@ -9,18 +9,26 @@ and in web-app (`--app`) windows. **Linux only for now**: macOS and Windows aren
 
 ## Quick start
 
-You need [Rust](https://rustup.rs) and Node. There are four steps, and one of them is a few clicks in your browser.
+There are four steps, and one of them is a few clicks in your browser.
 
-**1. Install**
+**1. Install abu**
+
+On Arch or Omarchy:
 
 ```sh
-git clone https://github.com/kvm404/auren-browser-use
-cd auren-browser-use
-(cd extension && npm ci && node build.mjs)
-cargo install --path . --locked
+yay -S abu-bin
 ```
 
-This puts `abu` in `~/.cargo/bin`; make sure that folder is on your `PATH`.
+On any other x86_64 Linux, [download the latest release](https://github.com/kvm404/auren-browser-use/releases/latest),
+unpack it and put `abu` somewhere on your `PATH`:
+
+```sh
+tar -xzf abu-v*-x86_64-linux.tar.gz
+install -Dm755 abu-v*-x86_64-linux/abu ~/.local/bin/abu
+```
+
+The extension is inside the program, so there is nothing else to download. To build it yourself instead, see
+[Building from source](#building-from-source).
 
 **2. Add the extension to your browser**
 
@@ -61,15 +69,30 @@ Enter. Or let an agent do the setup: tell it *"Set up abu: run `abu doctor --jso
 
 ### Updating
 
+On Arch or Omarchy: `yay -Syu` (or `yay -S abu-bin`). Elsewhere, download the new release and run the `install`
+command above again. Then:
+
 ```sh
-git pull
-(cd extension && npm ci && node build.mjs)
-cargo install --path . --locked --force
 abu setup
 ```
 
-Then click **Reload** on the extension in `chrome://extensions`. A profile still running an older build shows up as
+and click **Reload** on the extension in `chrome://extensions`. A profile still running an older build shows up as
 the next step on the setup screen (`abu`).
+
+### Building from source
+
+You need [Rust](https://rustup.rs) and Node.
+
+```sh
+git clone https://github.com/kvm404/auren-browser-use
+cd auren-browser-use
+(cd extension && npm ci && node build.mjs)
+cargo install --path . --locked
+```
+
+This puts `abu` in `~/.cargo/bin`; make sure that folder is on your `PATH`. To update, `git pull`, run the same
+three commands with `cargo install ... --force`, then `abu setup` and **Reload** as above. Releases are described
+in [docs/releases.md](docs/releases.md).
 
 ### If something is off
 
