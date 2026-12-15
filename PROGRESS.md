@@ -359,6 +359,11 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   redirect, or a click that navigates, can land on one). `settled` is `false` then. `tabs.list` and the replies'
   `url` and `title` still show a blocked page's address and title, by design (the lists govern what is read and
   acted on).
+- Known limits from the review (not changed): the frame's verdict (frame tree) and the action after it are two
+  calls, so a navigation that commits in the milliseconds between them is judged by the old document. That was so
+  for point clicks; ref clicks and `settle`'s quiet check (it returns a boolean, reads nothing) share it. And a
+  hit test that finds no node at the press point (the viewport changed after aiming) now stops `input.type` with
+  `not_hit` instead of going on to its focus fallback; it needs the viewport to change, and no text is typed.
 - Known limit, same kind, not changed: `input.drag` presses at its start point after the move there without a
   second look at the frame (every later point of the path is checked).
 

@@ -778,6 +778,21 @@ class BlockedDocuments(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.eval(tab, "got"), ["ready"], "pressed inside the blocked frame")
 
+    def test_a_double_click_by_ref_looks_again_before_the_second_press(self):
+        # The first press is the button's own, and brings the blocked frame up over it: the second must not go in.
+        tab = self.c.call("tabs.open", url=self.b.url("trap-second.html"), new_tab=True)["tab"]
+        self.addCleanup(self.close_if_ours, tab)
+        end = time.monotonic() + 10
+        while self.eval(tab, "got") != ["ready"]:
+            self.assertLess(time.monotonic(), end, "the frame never loaded")
+            time.sleep(0.1)
+        snap = self.c.call("page.snapshot", tab=tab, interactive=True)["snapshot"]
+        e = self.fails("blocked_site", "input.click", tab=tab, ref=ref(snap, "button", "Twice"), count=2)
+        self.assertEqual(e.applied, "unknown")
+        time.sleep(0.3)
+        self.assertEqual(self.eval(tab, "downs"), 1, "the first press should have reached the button, and only it")
+        self.assertEqual(self.eval(tab, "got"), ["ready"], "pressed inside the blocked frame")
+
     def test_frame_moving_to_a_blocked_site_mid_read(self):
         # The frame goes back and forth between an allowed and a blocked site while the page is read: a read whose
         # frame got another document is thrown away, never returned under the old document's verdict.
