@@ -1,56 +1,95 @@
-# auren-browser-use
+# auren-browser-use (abu)
 
-The browser layer for [Auren](https://github.com/kvm404/auren), a voice desktop assistant. It lets Auren and
-the team's other agents work in the user's real, logged-in Chromium browsers: Chrome, Chromium, Brave, Helium,
-Vivaldi and Edge, several browsers and profiles at once, in normal tabs and in web-app (`--app`) windows.
+Lets AI agents work in your real, logged-in browser: read a page, click, type, take a screenshot. It is the
+browser layer for [Auren](https://github.com/kvm404/auren), a voice desktop assistant, and it works with any agent
+that speaks MCP (Claude Code, Codex and others), from a command line, or from Python.
 
-Two pieces:
+It drives Chrome, Chromium, Brave, Helium, Vivaldi and Edge, several browsers and profiles at once, in normal tabs
+and in web-app (`--app`) windows. **Linux only for now**: macOS and Windows aren't supported yet.
 
-- **an MV3 extension** (`extension/`) that does the page work through `chrome.debugger`: accessibility
-  snapshots with stable element refs, real mouse and keyboard input with read-back checks, a diff after every
-  action, dialogs, uploads, downloads, screenshots, and pushed events;
-- **one Rust binary, `abu`**: the native messaging host the extension starts (one per browser profile, on its
-  own Unix socket), a CLI, an MCP server for agents, and a setup/status TUI.
+## Quick start
 
-Auren talks to the sockets directly with the stdlib-only Python client in `python/abu_client.py`.
+You need [Rust](https://rustup.rs) and Node. There are four steps, and one of them is a few clicks in your browser.
 
-Status: Phase 1 (Linux). See [PROGRESS.md](PROGRESS.md).
-
-## Build
-
-Needs Rust and Node (Node only to build the extension).
+**1. Install**
 
 ```sh
-(cd extension && npm install && node build.mjs)   # extension/dist, embedded into abu
-cargo build --release
+git clone https://github.com/kvm404/auren-browser-use
+cd auren-browser-use
+(cd extension && npm ci && node build.mjs)
+cargo install --path . --locked
 ```
 
-## Set up
+This puts `abu` in `~/.cargo/bin`; make sure that folder is on your `PATH`.
 
-Run `abu` for the setup screen. It lists only what you have: your installed browsers, the agents found on
-this machine, and which files agents may upload. Pick a row and press Enter to do its next step.
-
-Or let an agent do it. Tell it: *"Set up abu: run `abu doctor --json` and follow it."* Every step is a
-command:
+**2. Add the extension to your browser**
 
 ```sh
-abu setup brave            # let Brave start abu, then open a setup page in the profile that still needs the extension
-abu setup agent claude     # add abu to an agent's MCP settings: claude, codex, agy, opencode, grok, all
-abu setup uploads full     # off | downloads (the default: ~/Downloads) | full (any file you can read)
-abu doctor                 # the status as text (--json for agents); exit code 0 when a profile is connected
+abu setup brave        # or chrome, chromium, helium, vivaldi, edge; with no name, every browser you have
 ```
 
-One step is yours: browsers let only you load an unpacked extension. `abu setup <browser>` opens a short guide
-in the right profile and puts `chrome://extensions` on your clipboard (browsers don't open that page from the
-command line). There, once per profile:
+This lets the browser start abu and opens a short guide in the browser. Browsers only let *you* load an extension
+that isn't from their store, so do this once per browser profile:
 
-1. paste `chrome://extensions` into the address bar and turn on **Developer mode**;
-2. **Load unpacked** and choose `~/.local/share/abu/extension`.
+1. paste `chrome://extensions` into the address bar (the guide has copied it for you) and turn on **Developer mode**;
+2. click **Load unpacked** and choose `~/.local/share/abu/extension`.
 
-The extension connects by itself from then on. Uploads also need **Allow access to file URLs** in the
-extension's details; the setup screen offers that step when it's missing. The extension's ID is fixed by the
-key in its manifest, so the same setup works on every machine. After you upgrade abu, run `abu setup` again:
-a profile that runs an older build shows up as the next step.
+**3. Connect your agent**
+
+```sh
+abu setup agent claude   # or codex, agy, opencode, grok, all
+```
+
+**4. Check**
+
+```sh
+abu doctor
+```
+
+It lists your browsers, profiles and agents and says what is still missing, with the command to fix it. A browser
+profile that says **Connected** is ready. Then try it:
+
+```sh
+abu open https://example.com     # prints the tab's number
+abu snapshot <tab> -i            # the page's buttons and fields, each with a ref like e3
+abu click <tab> <ref>            # click one, for example e1
+abu end-turn                     # let go of the page (the "started debugging" bar goes)
+```
+
+Run `abu` with no arguments for a setup screen that shows the same thing and does the next step when you press
+Enter. Or let an agent do the setup: tell it *"Set up abu: run `abu doctor --json` and follow it."*
+
+### Updating
+
+```sh
+git pull
+(cd extension && npm ci && node build.mjs)
+cargo install --path . --locked --force
+abu setup
+```
+
+Then click **Reload** on the extension in `chrome://extensions`. A profile still running an older build shows up as
+the next step on the setup screen (`abu`).
+
+### If something is off
+
+- **The extension's popup says "abu isn't set up for this browser":** run `abu setup`.
+- **Uploads don't work:** they need **Allow access to file URLs** in the extension's details page, and a folder
+  that uploads may come from (`abu setup uploads downloads`, which is the default, or `off`, or `full`).
+- **`abu doctor` shows a profile as "Loaded, not connected":** click **Reload** on the extension in `chrome://extensions`.
+
+## How it fits together
+
+- **An MV3 extension** (`extension/`) does the page work through `chrome.debugger`: accessibility snapshots with
+  stable element refs, real mouse and keyboard input with read-back checks, a diff after every action, dialogs,
+  uploads, downloads, screenshots, and pushed events.
+- **One Rust binary, `abu`**: the native messaging host the extension starts (one per browser profile, on its own
+  Unix socket), a CLI, an MCP server for agents, and the setup and status screen.
+
+Auren talks to the sockets directly with the stdlib-only Python client in `python/abu_client.py`. The extension's
+ID is fixed by the key in its manifest, so the same setup works on every machine.
+
+Status: Phase 1 (Linux). See [PROGRESS.md](PROGRESS.md). Privacy: [PRIVACY.md](PRIVACY.md).
 
 ## Use it
 
