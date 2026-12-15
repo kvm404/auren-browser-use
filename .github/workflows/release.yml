@@ -1,0 +1,129 @@
+name: release
+
+# Pushing a tag vX.Y.Z builds the Linux binary and the extension's zip and publishes them as a GitHub release,
+# then updates the AUR package "abu-bin". The tag must be on main and match the version in Cargo.toml and
+# extension/manifest.json. How to cut one, and the AUR_SSH_KEY secret: docs/releases.md.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  release:
+    # An older image than CI's: the binary links the C library it is built with, and runs on newer ones
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write           # only to publish the release, in the last step
+    outputs:
+      sum: ${{ steps.package.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0        # the history, to see that the tag is on main
+          persist-credentials: false
+
+      - name: The tag is on main and matches the versions
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG isn't on main: only a commit of main is released"; exit 1; }
+          version="${TAG#v}"
+          grep -q "^version = \"$version\"$" Cargo.toml || { echo "Cargo.toml isn't version $version"; exit 1; }
+          grep -q "^  \"version\": \"$version\",$" extension/manifest.json || { echo "extension/manifest.json isn't version $version"; exit 1; }
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Check, test and build the extension
+        working-directory: extension
+        run: npm ci && npm run check && npm test && npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+      - name: Package
+        id: package
+        run: |
+          name="abu-$TAG-x86_64-linux"
+          mkdir -p "dist/$name"
+          cp target/release/abu LICENSE README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -r "dist/$name"
+          # What the Chrome Web Store takes: the extension's files at the top of the zip
+          (cd extension/dist && zip -qr "../../dist/auren-browser-use-extension-$TAG.zip" .)
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat dist/SHA256SUMS
+          # The AUR package takes this checksum from here, not from whatever is served later
+          echo "sum=$(sha256sum "dist/$name.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" dist/* --verify-tag --title "abu ${TAG#v}" --generate-notes
+
+  # A release made with the workflow's own token doesn't start other workflows, so the AUR is updated here.
+  # Without the AUR_SSH_KEY secret it does nothing but say so. If only this job fails, re-run it alone.
+  aur:
+    needs: release
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    env:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+    steps:
+      - name: The AUR is not updated without its key
+        if: env.AUR_SSH_KEY == ''
+        run: echo "::warning::The AUR_SSH_KEY secret isn't set, so the AUR was not updated (docs/releases.md)"
+      - if: env.AUR_SSH_KEY != ''
+        run: pacman -Syu --noconfirm --needed git openssh
+      - if: env.AUR_SSH_KEY != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}              # the commit that was released, not wherever the tag points now
+          persist-credentials: false
+      - name: Fill in the version and checksum
+        if: env.AUR_SSH_KEY != ''
+        env:
+          SUM: ${{ needs.release.outputs.sum }}
+        run: |
+          version="${TAG#v}"
+          mkdir /tmp/aur-out
+          sed -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=1/" -e "s/^sha256sums=.*/sha256sums=('$SUM')/" \
+            packaging/arch/PKGBUILD >/tmp/aur-out/PKGBUILD
+          useradd -m builder
+          chown -R builder /tmp/aur-out
+          su builder -c "cd /tmp/aur-out && makepkg --printsrcinfo >.SRCINFO"
+          cat /tmp/aur-out/PKGBUILD /tmp/aur-out/.SRCINFO
+      - name: Push to the AUR
+        if: env.AUR_SSH_KEY != ''
+        run: |
+          # Explicit paths: in a container job HOME isn't the home ssh looks in.
+          keys=$(mktemp -d)
+          printf '%s\n' "$AUR_SSH_KEY" >"$keys/aur"
+          chmod 600 "$keys/aur"
+          # aur.archlinux.org's ed25519 key, as published on its front page (SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4)
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" >"$keys/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $keys/aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$keys/known_hosts -o StrictHostKeyChecking=yes"
+          git clone ssh://aur@aur.archlinux.org/abu-bin.git /tmp/aur
+          # A re-run of an older release must not put an older version over a newer one
+          new="${TAG#v}"
+          old=$(sed -n 's/^pkgver=//p' /tmp/aur/PKGBUILD 2>/dev/null | head -n 1)
+          if [ -n "$old" ] && [ "$(vercmp "$new" "$old")" -lt 0 ]; then echo "the AUR has $old, newer than $new: leaving it"; exit 0; fi
+          cp /tmp/aur-out/PKGBUILD /tmp/aur-out/.SRCINFO /tmp/aur/
+          cd /tmp/aur
+          git config user.name "kvm404"
+          git config user.email "kvm404@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then echo "the AUR already has this"; exit 0; fi
+          git commit -m "abu-bin $new"
+          git push origin HEAD:master
