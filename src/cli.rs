@@ -576,7 +576,7 @@ pub fn setup(browser: Option<&str>, force: bool, open: bool) -> Result<(), Strin
             setup::Next::Start => ((None, String::new()), setup::Guide::Load, "load the extension", setup::load_steps(&scan.ext_dir)),
             setup::Next::TurnOn(i) => (pick(i), setup::Guide::TurnOn, "turn the extension on", vec!["Open chrome://extensions.".into(), "Switch on Auren Browser Use.".into()]),
             setup::Next::Reload(i) => (pick(i), setup::Guide::Reload, "update the extension", vec!["Open chrome://extensions.".into(), "Click Reload on Auren Browser Use.".into()]),
-            setup::Next::FileAccess(i) => (pick(i), setup::Guide::FileAccess, "allow file access (uploads need it)", vec![format!("Open {}.", setup::Guide::FileAccess.page()), "Turn on Allow access to file URLs.".into()]),
+            setup::Next::FileAccess(i) => (pick(i), setup::Guide::FileAccess, "allow file access (uploads need it)", vec![format!("Open {}.", b.guide_page(Some(i), setup::Guide::FileAccess)), "Turn on Allow access to file URLs.".into()]),
             _ if b.connected() > 0 => {
                 match b.version_step() {
                     Some((i, _, remedy)) => println!("{name}: connected, but the versions in {} don't fit. {remedy}", b.profiles[i].profile.name),
@@ -595,7 +595,7 @@ pub fn setup(browser: Option<&str>, force: bool, open: bool) -> Result<(), Strin
             match b.open_guide(at, guide, &scan.ext_dir) {
                 Ok(copied) => println!(
                     "Opened a setup page there that walks through it{}.",
-                    if copied { format!("; {} is on the clipboard", guide.page()) } else { String::new() }
+                    if copied { format!("; {} is on the clipboard", b.guide_page(at, guide)) } else { String::new() }
                 ),
                 Err(e) => println!("Couldn't open a setup page ({e}). The steps:"),
             }
@@ -678,7 +678,7 @@ fn doctor_json(scan: &setup::Scan) -> Value {
                 "host_entry": b.manifest.label(),
                 "profiles": b.profiles.iter().map(|p| json!({
                     "name": p.profile.name,
-                    "extension": match p.ext { Ext::Missing => "not_loaded", Ext::Disabled => "turned_off", Ext::On { ours: true } => "loaded", Ext::On { ours: false } => "loaded_from_another_folder" },
+                    "extension": match p.ext { Ext::Missing => "not_loaded", Ext::Disabled => "turned_off", Ext::On { ours: true } => "loaded", Ext::On { ours: false } => "loaded_from_another_folder", Ext::Store => "loaded_from_store" },
                     "connected": p.connected,
                     "file_access": p.file_access,
                     "older_build": p.fit == setup::Fit::UpdateExtension,

@@ -8,8 +8,12 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The extension's fixed ID (from the `key` in extension/manifest.json).
+/// The unpacked extension's fixed ID (from the `key` in extension/manifest.json).
 pub const EXTENSION_ID: &str = "donbilffiffmfmjlggnbhllhgelpdpim";
+/// The ID the Chrome Web Store gave the listed extension. Its package has no `key`, so the store's own ID applies.
+pub const STORE_EXTENSION_ID: &str = "bmmgmgfkcpleokihmkckkpmfkipageam";
+/// Both: an extension with either ID is ours.
+pub const EXTENSION_IDS: [&str; 2] = [EXTENSION_ID, STORE_EXTENSION_ID];
 /// The native messaging host name the extension connects to.
 pub const HOST_NAME: &str = "dev.auren.abu";
 
@@ -167,17 +171,18 @@ fn parent_of(pid: u32) -> Option<u32> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// The one profile folder whose extension storage holds `nonce`.
+/// The one profile folder whose extension storage (under either extension ID) holds `nonce`.
 pub fn profile_holding(user_data_dir: &Path, nonce: &str) -> Result<String, String> {
     let needle = nonce.as_bytes();
     let mut found = Vec::new();
     for entry in fs::read_dir(user_data_dir).map_err(|e| format!("can't read {}: {e}", user_data_dir.display()))? {
         let Ok(entry) = entry else { continue };
-        let store = entry.path().join("Local Extension Settings").join(EXTENSION_ID);
-        let Ok(files) = fs::read_dir(&store) else { continue };
-        let holds = files.flatten().any(|f| {
-            f.file_type().is_ok_and(|t| t.is_file())
-                && fs::read(f.path()).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
+        let holds = EXTENSION_IDS.iter().any(|id| {
+            let Ok(files) = fs::read_dir(entry.path().join("Local Extension Settings").join(id)) else { return false };
+            files.flatten().any(|f| {
+                f.file_type().is_ok_and(|t| t.is_file())
+                    && fs::read(f.path()).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
+            })
         });
         if holds {
             found.push(entry.file_name().to_string_lossy().into_owned());
@@ -388,6 +393,27 @@ mod tests {
         let store = udd.join("Default/Local Extension Settings").join(EXTENSION_ID);
         fs::write(store.join("000004.log"), "7f3e9a").unwrap();
         assert!(profile_holding(&udd, "7f3e9a").unwrap_err().contains("several"));
+    }
+
+    #[test]
+    fn finds_the_profile_of_a_store_install_too() {
+        let udd = tmp("probe-store");
+        for (dir, id, content) in [("Default", EXTENSION_ID, "nothing"), ("Profile 2", STORE_EXTENSION_ID, "xx abuProbe\"41c0de\" yy")] {
+            let store = udd.join(dir).join("Local Extension Settings").join(id);
+            fs::create_dir_all(&store).unwrap();
+            fs::write(store.join("000003.log"), content).unwrap();
+        }
+        assert_eq!(profile_holding(&udd, "41c0de").unwrap(), "Profile 2");
+        // one profile with both installed is still one profile, not "several"
+        let both = udd.join("Profile 2/Local Extension Settings").join(EXTENSION_ID);
+        fs::create_dir_all(&both).unwrap();
+        fs::write(both.join("000003.log"), "41c0de").unwrap();
+        assert_eq!(profile_holding(&udd, "41c0de").unwrap(), "Profile 2");
+        // another profile holding it is
+        let other = udd.join("Default/Local Extension Settings").join(STORE_EXTENSION_ID);
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("000003.log"), "41c0de").unwrap();
+        assert!(profile_holding(&udd, "41c0de").unwrap_err().contains("several"));
     }
 
     #[test]
