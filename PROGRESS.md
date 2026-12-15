@@ -351,6 +351,17 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   updates a page makes from animation frames can show up to about a second late; a form that submits itself again
   about 100 ms after the action is missed by `invalid`, which is read right away.
 
+### Block-list gaps (2026-12-15)
+- A ref click, and the press that focuses a field for `input.type`, judge the frame under the pointer again right
+  before the button goes down, as a point click already did: the press's own move can bring a blocked frame up under
+  it (`trap-ref.html`: the frame appears on a move 30 ms after the first, so only the press's move finds it).
+- `settle` looks at the main frame before every quiet check and runs nothing in a page the site lists block (a
+  redirect, or a click that navigates, can land on one). `settled` is `false` then. `tabs.list` and the replies'
+  `url` and `title` still show a blocked page's address and title, by design (the lists govern what is read and
+  acted on).
+- Known limit, same kind, not changed: `input.drag` presses at its start point after the move there without a
+  second look at the frame (every later point of the path is checked).
+
 ## Next step
 
 Phase 1 complete: see HANDOFF.md. Phase 2 (moving Auren to abu) waits on the owner.
