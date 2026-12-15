@@ -5,17 +5,17 @@ Text for the developer dashboard, written against the code as of 2026-12-15. The
 
 ## Before submitting
 
-These are not done yet, and the text below leaves a marked gap for the first one:
+These are not all done yet:
 
-1. **A way to get the `abu` program.** There is no release binary or AUR package yet; today it is built from
-   source (README). The extension does nothing without it, so reviewers and users need a real link.
+1. **A way to get the `abu` program.** Done: the GitHub release and the AUR package `abu-bin` (v0.1.0). The links
+   below point to them; check they still match the newest release when you submit.
 2. **The extension ID.** The store assigns its own; see HANDOFF.md. Upload a draft first.
 3. **Screenshots**, 1280x800, at least one (up to five). Suggested: a page with the agent's cursor and the popup
    showing its tab; the setup screen (`abu`); `abu doctor` all green.
 4. **A small promo tile**, 440x280 (optional, but listings without one are shown less).
 5. **The manifest `description`** must equal the summary below (the store takes it from `manifest.json`).
-   The popup's "not set up" notice also tells people to run `abu setup`, which assumes abu is installed: once there is
-   an install link, it should point there.
+   The popup's "not set up" notice also tells people to run `abu setup`, which assumes abu is installed: it should
+   say where to get abu (the README's quick start).
 6. **The privacy policy URL**: `https://github.com/kvm404/auren-browser-use/blob/main/PRIVACY.md` once merged.
 
 ## Store listing tab
@@ -38,7 +38,7 @@ Auren Browser Use lets AI agents and tools that you run on your own computer wor
 It is the browser layer for Auren, a voice desktop assistant, and it also works with any agent that speaks MCP (Claude Code, Codex and others) and with a command line.
 
 IT NEEDS A SECOND PIECE
-This extension only talks to a small free program called abu, which runs on your computer. Without abu it does nothing. Get abu and a short setup guide here: [LINK TO RELEASE OR PACKAGE: fill in before submitting]. Source for both: https://github.com/kvm404/auren-browser-use
+This extension only talks to a small free program called abu, which runs on your computer. Without abu it does nothing. Get abu and a short setup guide here: https://github.com/kvm404/auren-browser-use#quick-start (Arch: `yay -S abu-bin`; any x86_64 Linux: https://github.com/kvm404/auren-browser-use/releases/latest). Source for both: https://github.com/kvm404/auren-browser-use
 abu currently supports Linux. macOS and Windows are not supported yet. Works with Chrome, Chromium, Brave, Vivaldi, Edge and other Chromium browsers.
 
 HOW IT WORKS
@@ -100,7 +100,7 @@ unrelated purposes; no use for creditworthiness). They match PRIVACY.md.
 > The extension is the browser half of a local tool and shows nothing useful alone. It connects through native
 > messaging to the `abu` program (source: https://github.com/kvm404/auren-browser-use, MIT) which the user installs
 > separately; while abu is missing, the popup says "abu isn't set up for this browser" and shows the command `abu setup`.
-> To see it work: [INSTALL STEPS: fill in with the release link],
+> To see it work: install abu (`yay -S abu-bin`, or the tarball from https://github.com/kvm404/auren-browser-use/releases/latest, with `abu` on the PATH),
 > run `abu setup <browser>`, then `abu ls` lists the connected profile, `abu open https://example.com` opens a tab,
 > `abu snapshot <tab> -i` prints its elements and `abu click <tab> <ref>` clicks one. The `debugger` permission is
 > the core of the extension and is used only in tabs an agent opened or was handed, never in the background on
