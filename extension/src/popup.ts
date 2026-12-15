@@ -5,6 +5,7 @@
  * the one place they live, and the host reads it.
  */
 import type { Policy } from "./policy";
+import { updatesItself, type Update } from "./compat";
 
 declare const __ABU_BUILD__: string;
 
@@ -14,6 +15,9 @@ interface State {
   conn: "starting" | "ready" | "missing" | "stopped";
   error: string;
   about: { abu?: string; build?: string; browser?: string; profile?: string } | null;
+  /** Which side needs updating (compat.ts), and how this extension was installed. */
+  update: Update;
+  install: string;
   policy: Policy | null;
   file_access: boolean;
   sessions: { name: string; tabs: Tab[] }[];
@@ -175,7 +179,8 @@ function rules(p: Policy): HTMLElement {
 }
 
 function draw(s: State) {
-  const stale = (s.about?.build && s.about.build !== s.build) || __ABU_BUILD__ !== s.build;
+  // An unpacked extension updates when it is reloaded; one from the store updates itself.
+  const stale = !updatesItself(s.install) && (s.update === "extension" || __ABU_BUILD__ !== s.build);
   const held = s.sessions.reduce((n, x) => n + x.tabs.length, 0);
   const acting = s.sessions.some((x) => x.tabs.some((t) => t.acting));
   where.textContent = s.about?.browser ? `${s.about.browser}${s.about.profile ? ` · ${s.about.profile}` : ""}` : "Auren Browser Use";
@@ -211,6 +216,16 @@ function draw(s: State) {
       h("div", { class: "actions" },
         h("button", { type: "button", class: asking ? "primary danger" : "primary", "data-key": "reload", click: () => reload(held) },
           asking ? "Reload and stop agents" : "Reload extension"))));
+  }
+
+  if (s.update === "extension" && updatesItself(s.install)) {
+    if (s.conn === "ready") setState("Update", "warn");
+    parts.push(notice("warn", "This abu needs a newer extension",
+      "Your browser updates extensions by itself. To do it now, open chrome://extensions, turn on Developer mode and click Update."));
+  }
+  if (s.update === "abu") {
+    if (s.conn === "ready") setState("Update", "warn");
+    parts.push(notice("warn", "This extension needs a newer abu", "Update abu on this computer, then restart this browser so it starts the new one."));
   }
 
   if (s.conn === "ready" && s.policy && s.policy.upload_dirs.length && !s.file_access) {

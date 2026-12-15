@@ -37,7 +37,7 @@ def shots(name: str) -> list[dict]:
 
 
 BUILD = json.loads((EXT / "manifest.json").read_text())["version_name"]
-BASE = {"build": BUILD, "conn": "ready", "error": "", "file_access": True, "sessions": [],
+BASE = {"build": BUILD, "conn": "ready", "error": "", "file_access": True, "sessions": [], "install": "development", "update": "none",
         "about": {"abu": "0.1.0", "build": BUILD, "browser": "Chromium", "profile": "Work"},
         "policy": {"allow": [], "block": ["bank.example"], "upload_dirs": ["~/Downloads"], "idle_detach": 30, "cursor": True}}
 
@@ -56,6 +56,7 @@ class Popup(unittest.TestCase):
             self.assertIn("abu setup agent claude", idle)
             self.assertIn("All except 1 blocked", idle)
             self.assertNotIn("Reload to finish updating", idle)   # the host ships this very build
+            self.assertNotIn("needs a newer", idle)
 
             opened = b.c.call("tabs.open", url=b.url("blank.html"), group="flight search")["tab"]
             wait_event(b.c, "page.loaded")
@@ -102,7 +103,7 @@ class Popup(unittest.TestCase):
 
             tab = {"tab": 1, "how": "claimed", "title": "Inbox", "url": "https://mail.example/", "acting": False,
                    "group": {"title": "inbox triage", "color": "green"}}
-            stale = {**BASE, "about": {**BASE["about"], "build": "0.1.0 build 000000000000"},
+            stale = {**BASE, "update": "extension", "about": {**BASE["about"], "build": "0.1.0 build 000000000000"},
                      "sessions": [{"name": "claude-code-3f9a1c07", "tabs": [tab]}]}
             [t, confirm] = popup(b, {"fixture": stale}, {"text": True}, *shots("stale"),
                                  {"click": "[data-key=reload]"}, {"text": True})
@@ -115,6 +116,29 @@ class Popup(unittest.TestCase):
             files = {**BASE, "file_access": False}
             [t] = popup(b, {"fixture": files}, {"text": True}, *shots("files"))
             self.assertIn("Uploads need file access", t)
+
+            # From the store the extension updates itself: no Reload button, which would not help
+            store = {**BASE, "install": "normal", "update": "extension"}
+            [t] = popup(b, {"fixture": store}, {"text": True})
+            self.assertIn("This abu needs a newer extension", t)
+            self.assertNotIn("Reload to finish updating", t)
+            self.assertNotIn("Reload extension", t)
+
+            # even when its popup and worker disagree about the build, which only an unpacked extension can do
+            store_mixed = {**BASE, "install": "normal", "build": "0.1.0 build 000000000000"}
+            [t] = popup(b, {"fixture": store_mixed}, {"text": True})
+            self.assertNotIn("Reload to finish updating", t)
+
+            older = {**BASE, "update": "abu"}
+            [t] = popup(b, {"fixture": older}, {"text": True}, *shots("abu-older"))
+            self.assertIn("This extension needs a newer abu", t)
+            self.assertIn("restart this browser", t)
+
+    def test_the_extension_says_how_it_fits_abu(self):
+        with Browser() as b:
+            st = b.c.call("status")
+            # --load-extension is an unpacked install: it must be the build abu ships (setup.rs, `fit`)
+            self.assertEqual((st["api"], st["min_host_api"], st["install"]), (1, 0, "development"))
 
 
 if __name__ == "__main__":

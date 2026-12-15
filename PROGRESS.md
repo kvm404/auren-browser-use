@@ -367,6 +367,18 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
 - Known limit, same kind, not changed: `input.drag` presses at its start point after the move there without a
   second look at the frame (every later point of the path is checked).
 
+### Versions (2026-12-15)
+- The build-hash comparison would have flagged every store install as "older" after each abu release, since the store
+  updates on its own schedule. Each side now has an API number and a minimum it works with (docs/protocol.md,
+  "Versions"); unpacked installs keep the exact-build rule, store installs only have to fit the API. Both minimums
+  are 0: nothing new is flagged until a change in the messages breaks a combination.
+- `abu doctor` and the setup screen compare the extension with the abu you run them with, and the popup with the abu
+  that is running. After updating abu the old one keeps running until the browser starts it again: the remedy says
+  to restart the browser.
+- Messages for a store install (no Reload button; "update it in chrome://extensions") are written but cannot be seen
+  live until the extension is in the store. `ext_state` still finds the extension by the pinned ID in abu's own
+  folder: finding a store install (its own ID) is part of the setup flow for the store.
+
 ## Next step
 
 Phase 1 complete: see HANDOFF.md. Phase 2 (moving Auren to abu) waits on the owner.

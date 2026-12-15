@@ -82,8 +82,9 @@ Every page and input method takes `tab` (a Chrome tab id) and needs the tab held
   `email` is `""` when unknown.
 - `policy`: `{allow: [...], block: [...], upload_dirs: [...], idle_detach, cursor}` as enforced.
 
-**`status`** → `{identity, extension, file_access, attached: [tab], sessions: {name: [{tab, how}]}}`.
-`file_access`: whether "Allow access to file URLs" is on (uploads need it).
+**`status`** → `{identity, extension, api, min_host_api, install, file_access, attached: [tab], sessions: {name: [{tab, how}]}}`.
+`file_access`: whether "Allow access to file URLs" is on (uploads need it). `extension` is the extension's build;
+`api`, `min_host_api` and `install` are the version facts of "Versions" below.
 
 **`turn.end`** `{keep_cancel?: false}` → `{detached: [tab]}`. A barrier: waits for the session's queued and
 running actions on its tabs to finish, then detaches the debugger from every tab the session attached in this turn (released tabs
@@ -422,8 +423,27 @@ if it is a `download.*` event, and dropped otherwise. Methods only on this hop (
 
 - `identity.probe {nonce}` → `{version, email}`: writes the nonce to `chrome.storage.local`.
 - `policy.set {allow, block, upload_dirs, idle_detach, cursor, about}` → `{}`: sent after identity, before any client
-  request is forwarded. `about` is `{abu, build, browser, profile}`: the abu version, the extension build it
-  ships (the popup asks for a reload when the running build differs), and the browser and profile names. Only
-  the popup reads it.
+  request is forwarded. `about` is `{abu, build, api, min_ext_api, browser, profile}`: the abu version, the
+  extension build it ships, its API numbers ("Versions" below), and the browser and profile names. Only the popup
+  reads it.
 - `ping` → `{}`: the host's 20 s heartbeat, which keeps the service worker from going idle. Doesn't count as
   page work.
+
+## Versions
+
+The extension and abu are updated apart: a team's unpacked extension when its files are reloaded, one from the Web
+Store on the store's schedule. So each says which versions it works with, and the other side compares:
+
+- **API.** An integer for the messages between extension and host (this section and "Host ↔ extension"). It rises
+  when they change. The extension has `API` and `MIN_HOST_API` (the oldest abu API it works with); abu has `API`
+  and `MIN_EXTENSION_API` (the oldest extension API it works with). A missing number counts as 0. Today `API` is 1
+  and both minimums are 0, so every combination that works now stays valid until a change breaks one: then the
+  minimum rises with it.
+- **Build.** An unpacked extension (`install: "development"`, or an install type that isn't `normal` or `admin`)
+  must also be the exact build this abu ships (its sources' hash, `version_name` in the manifest): it runs whatever
+  files it was loaded from, so that is how a new abu knows it needs a reload. An extension installed from the
+  store or by policy (`normal`, `admin`) updates itself and is not held to the build.
+- **Verdicts.** `extension` needs updating when its API is below abu's minimum, or (unpacked) its build differs;
+  `abu` needs updating when the extension's `min_host_api` is above abu's API. The popup, `abu doctor` and the
+  setup screen say which side. The extension reports `api`, `min_host_api` and `install`
+  (`chrome.management.getSelf().installType`, which needs no permission) in `status`.

@@ -4,6 +4,7 @@
 import { AbuError, fail, wire } from "./errors";
 import { setSender } from "./link";
 import { getPolicy, setPolicy, type Policy } from "./policy";
+import { API, MIN_HOST_API, update, type About } from "./compat";
 import * as debug from "./debugger";
 import * as events from "./events";
 import * as tabs from "./tabs";
@@ -45,6 +46,9 @@ const handlers: Record<string, Handler> = {
   ping: async () => ({}),
   status: async () => ({
     extension: build(),
+    api: API,
+    min_host_api: MIN_HOST_API,
+    install: await installType(),
     file_access: await chrome.extension.isAllowedFileSchemeAccess(),
     attached: debug.attachedTabs(),
     sessions: tabs.allHolds(),
@@ -101,6 +105,9 @@ function build() {
   return __ABU_BUILD__;
 }
 
+/** How this extension was installed (`development` for an unpacked one): needs no permission. */
+const installType = () => chrome.management.getSelf().then((i) => i.installType as string, () => "other");
+
 const HOST_ONLY = new Set(["identity.probe", "policy.set", "ping"]);
 
 let port: chrome.runtime.Port | null = null;
@@ -109,7 +116,7 @@ let port: chrome.runtime.Port | null = null;
 let conn: "starting" | "ready" | "missing" | "stopped" = "starting";
 let error = "";
 /** What the host says about itself in policy.set (docs/protocol.md); kept after a disconnect, for the popup. */
-let about: { abu?: string; build?: string; browser?: string; profile?: string } | null = null;
+let about: (About & { abu?: string; browser?: string; profile?: string }) | null = null;
 let backoff = 1000;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -197,6 +204,7 @@ const popup: Record<string, (m: Params) => Promise<unknown>> = {
     })));
     return {
       build: build(), conn, error, about, policy: getPolicy(), sessions,
+      install: await installType(), update: update(about, build(), await installType()),
       file_access: await chrome.extension.isAllowedFileSchemeAccess(),
     };
   },
