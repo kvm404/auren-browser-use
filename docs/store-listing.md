@@ -42,7 +42,7 @@ Auren Browser Use lets AI agents and tools that you run on your own computer wor
 It is the browser layer for Auren, a voice desktop assistant, and it also works with any agent that speaks MCP (Claude Code, Codex and others) and with a command line.
 
 IT NEEDS A SECOND PIECE
-This extension only talks to a small free program called abu, which runs on your computer. Without abu it does nothing. Get abu and a short setup guide here: https://github.com/kvm404/auren-browser-use#quick-start (Arch: `yay -S abu-bin`; any x86_64 Linux: https://github.com/kvm404/auren-browser-use/releases/latest). Source for both: https://github.com/kvm404/auren-browser-use
+This extension only talks to a small free program called abu, which runs on your computer. Without abu it does nothing. Get abu and a short setup guide here: https://github.com/kvm404/auren-browser-use#quick-start (Arch: yay -S abu-bin; any x86_64 Linux: https://github.com/kvm404/auren-browser-use/releases/latest). Source for both: https://github.com/kvm404/auren-browser-use
 abu currently supports Linux. macOS and Windows are not supported yet. Works with Chrome, Chromium, Brave, Vivaldi, Edge and other Chromium browsers.
 
 HOW IT WORKS
@@ -82,6 +82,7 @@ No accounts, no analytics, no tracking, no remote code. The developer receives n
 | `tabGroups` | Puts the tabs an agent opened in a named, coloured tab group so the user can see which ones they are. |
 | `identity` and `identity.email` | Reads the signed-in profile's email address so abu can tell several browser profiles apart (for example Work and Personal). It stays on the computer and is shown by abu's own status commands. |
 | `favicon` | Shows site icons in the extension's popup list of tabs an agent is using. |
+| `activeTab` | Makes the browser offer this extension's "Allow access to file URLs" switch. The switch is off by default; when the user turns it on, an agent can attach a file from the folders the user allowed to a page's file input. The extension does not use activeTab to reach pages: it works in a page only through the debugger, in tabs an agent holds. |
 
 **Host permissions:** none. **Remote code:** no.
 
@@ -101,11 +102,10 @@ unrelated purposes; no use for creditworthiness). They match PRIVACY.md.
 
 ## Notes for the reviewer
 
-> The extension is the browser half of a local tool and shows nothing useful alone. It connects through native
-> messaging to the `abu` program (source: https://github.com/kvm404/auren-browser-use, MIT) which the user installs
-> separately; while abu is missing, the popup says "abu isn't set up for this browser" and shows the command `abu setup`.
-> To see it work: install abu (`yay -S abu-bin`, or the tarball from https://github.com/kvm404/auren-browser-use/releases/latest, with `abu` on the PATH),
-> run `abu setup <browser>`, then `abu ls` lists the connected profile, `abu open https://example.com` opens a tab,
-> `abu snapshot <tab> -i` prints its elements and `abu click <tab> <ref>` clicks one. The `debugger` permission is
-> the core of the extension and is used only in tabs an agent opened or was handed, never in the background on
-> other tabs. We can supply a screen recording of this on request.
+The dashboard's "Test instructions" box holds 500 characters; this is the whole of it.
+
+```
+Needs the free local program abu (Linux): github.com/kvm404/auren-browser-use. Then: abu setup <browser>
+Test: abu open https://the-internet.herokuapp.com/upload, abu snapshot <tab> -i, abu click <tab> <ref>
+Upload (why activeTab): turn on "Allow access to file URLs" on the extension's details page, run abu setup uploads downloads, then abu upload <tab> <ref> ~/Downloads/any-file. With it off the upload is refused.
+```
