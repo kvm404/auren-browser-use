@@ -44,6 +44,9 @@ last, so bump it for every release even when the extension's code did not change
 - **AUR.** The `aur` job needs the secret `AUR_SSH_KEY` (Settings → Secrets and variables → Actions): a private
   key whose public half is on the AUR account that will own `abu-bin`. The first push creates the package. Without
   the secret the job ends with a warning and the release is still published.
+- **A new permission.** When a release changes what the extension asks for, get the store copy approved before
+  tagging: the new abu may tell people to use something the old store copy doesn't offer yet. Build the store zip
+  from the merged commit the way the workflow does (the manifest without its `key`).
 - **Chrome Web Store.** Upload `auren-browser-use-extension-vX.Y.Z.zip` in the developer dashboard
   (docs/store-listing.md). The store's ID for the listing is `bmmgmgfkcpleokihmkckkpmfkipageam`; abu accepts it
   next to the pinned ID of unpacked installs (`src/identity.rs`). Submit a version only after an abu release that
