@@ -397,14 +397,15 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
   name the unpacked copy: the twin problem asks for one to go first, so nothing more is built around it.
 
 ### Known gaps (2026-12-15)
-- `Next::Load(n)` can still steer someone with the store copy to load the unpacked extension into another empty
-  profile when nothing is connected yet (load comes before turn-on in `BrowserState::next`).
 - The TUI's profile row shows "Older build" / "abu older" without the remedy text that `abu doctor` and `abu setup`
   print.
-- The popup's "Get abu" link lands on a quick start whose step 2 is for unpacked installs. The README needs a short
-  "installed from the Chrome Web Store" path, once the listing is live (not before).
-- The twin step is only `next` when nothing else is: if another profile still needs loading or reloading, the twin
-  shows in `doctor`'s problems and in the profile's `twin` field, not in `next`.
+
+### Store installs (0.1.2)
+Found switching a real profile to the store copy: no "Allow access to file URLs" switch (a store install gets it only
+with `activeTab` or a file host permission), so no uploads; a removed unpacked copy leaves an empty entry in the
+browser's preferences, which counted as installed (a false twin); and setup still said Load unpacked. All fixed, the
+store first now. The switch was checked on a packed (not unpacked) install in headless Chromium 159: absent without
+`activeTab`, present and working with it.
 
 ## Next step
 

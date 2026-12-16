@@ -572,8 +572,8 @@ pub fn setup(browser: Option<&str>, force: bool, open: bool) -> Result<(), Strin
         b.manifest = setup::Manifest::Ok;
         let pick = |i: usize| (Some(i), b.profiles[i].profile.name.clone());
         let ((at, pname), guide, what, steps): ((Option<usize>, String), setup::Guide, &str, Vec<String>) = match b.next(None) {
-            setup::Next::Load(i) => (pick(i), setup::Guide::Load, "load the extension", setup::load_steps(&scan.ext_dir)),
-            setup::Next::Start => ((None, String::new()), setup::Guide::Load, "load the extension", setup::load_steps(&scan.ext_dir)),
+            setup::Next::Load(i) => (pick(i), setup::Guide::Load, "add the extension", setup::load_steps(&scan.ext_dir)),
+            setup::Next::Start => ((None, String::new()), setup::Guide::Load, "add the extension", setup::load_steps(&scan.ext_dir)),
             setup::Next::TurnOn(i) => (pick(i), setup::Guide::TurnOn, "turn the extension on", vec!["Open chrome://extensions.".into(), "Switch on Auren Browser Use.".into()]),
             setup::Next::Reload(i) => (pick(i), setup::Guide::Reload, "update the extension", vec!["Open chrome://extensions.".into(), "Click Reload on Auren Browser Use.".into()]),
             setup::Next::FileAccess(i) => (pick(i), setup::Guide::FileAccess, "allow file access (uploads need it)", vec![format!("Open {}.", b.guide_page(Some(i), setup::Guide::FileAccess)), "Turn on Allow access to file URLs.".into()]),
@@ -671,10 +671,11 @@ fn doctor_json(scan: &setup::Scan) -> Value {
                 Next::Unsupported => json!({"step": "unsupported", "by": "nobody"}),
                 Next::Register => json!({"step": "register", "by": "agent", "run": format!("abu setup {}", b.kind.key)}),
                 Next::Start => json!({"step": "load_extension", "by": "user", "run": format!("abu setup {}", b.kind.key), "user_steps": setup::load_steps(&scan.ext_dir),
-                    "note": "`run` starts the browser on a setup page and copies chrome://extensions; only the user can load an unpacked extension"}),
+                    "note": "`run` starts the browser on a setup page and copies the store address; only the user can add an extension"}),
                 Next::Replace => json!({"step": "replace_host_entry", "by": "agent", "run": format!("abu setup {} --force", b.kind.key), "ask_user_first": true}),
+                Next::RemoveCopy(i) => json!({"step": "remove_one_copy", "profile": profile(i), "by": "user", "note": setup::TWIN_REMEDY}),
                 Next::Load(i) => json!({"step": "load_extension", "profile": profile(i), "by": "user", "run": format!("abu setup {}", b.kind.key),
-                    "user_steps": setup::load_steps(&scan.ext_dir), "note": "`run` opens a setup page in that profile and copies chrome://extensions; only the user can load an unpacked extension"}),
+                    "user_steps": setup::load_steps(&scan.ext_dir), "note": "`run` opens a setup page in that profile and copies the store address; only the user can add an extension"}),
                 Next::TurnOn(i) => json!({"step": "turn_on_extension", "profile": profile(i), "by": "user", "run": format!("abu setup {}", b.kind.key)}),
                 Next::Reload(i) => json!({"step": "reload_extension", "profile": profile(i), "by": "user", "run": format!("abu setup {}", b.kind.key)}),
                 Next::FileAccess(i) => json!({"step": "allow_file_access", "profile": profile(i), "by": "user", "run": format!("abu setup {}", b.kind.key)}),

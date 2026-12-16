@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 pub const EXTENSION_ID: &str = "donbilffiffmfmjlggnbhllhgelpdpim";
 /// The ID the Chrome Web Store gave the listed extension. Its package has no `key`, so the store's own ID applies.
 pub const STORE_EXTENSION_ID: &str = "bmmgmgfkcpleokihmkckkpmfkipageam";
+/// The store listing, where a browser adds the extension and then keeps it up to date.
+pub const STORE_URL: &str = "https://chromewebstore.google.com/detail/bmmgmgfkcpleokihmkckkpmfkipageam";
 /// Both: an extension with either ID is ours.
 pub const EXTENSION_IDS: [&str; 2] = [EXTENSION_ID, STORE_EXTENSION_ID];
 /// The native messaging host name the extension connects to.

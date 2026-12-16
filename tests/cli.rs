@@ -547,7 +547,8 @@ fn setup_and_doctor_say_when_both_copies_of_the_extension_are_on() {
     };
 
     // The unpacked copy and the store's are both on: only one of them can connect, and both tools say so.
-    prefs(json!({"state": 1}), json!({"state": 1}));
+    let on = || json!({"state": 1, "path": "1.0_0"});
+    prefs(on(), on());
     let d = doctor(&root);
     let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
     assert_eq!(brave["profiles"][0]["twin"], true);
@@ -561,7 +562,7 @@ fn setup_and_doctor_say_when_both_copies_of_the_extension_are_on() {
     assert!(human.contains("Both copies of the extension are on in Personal: only one can connect"), "{human}");
 
     // One of them turned off: nothing to say.
-    prefs(json!({"state": 1}), json!({"state": 1, "disable_reasons": [1]}));
+    prefs(on(), json!({"state": 1, "path": "1.0_0", "disable_reasons": [1]}));
     let d = doctor(&root);
     let brave = d["browsers"].as_array().unwrap().iter().find(|b| b["key"] == "brave").unwrap();
     assert_eq!(brave["profiles"][0]["twin"], false);

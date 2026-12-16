@@ -2,7 +2,7 @@
 //! to do about what's missing. `scan()` reads the machine; everything below it takes explicit paths.
 
 use crate::client::{Conn, connections};
-use crate::identity::{self, EXTENSION_ID, EXTENSION_IDS, HOST_NAME, Kind, Profile, STORE_EXTENSION_ID};
+use crate::identity::{self, EXTENSION_ID, EXTENSION_IDS, HOST_NAME, Kind, Profile, STORE_EXTENSION_ID, STORE_URL};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::fmt;
@@ -479,31 +479,39 @@ pub fn ext_state(profile_dir: &Path, ext_dir: &Path) -> Ext {
     found
 }
 
-/// Both copies of the extension are enabled in a profile folder.
+/// Both copies of the extension are enabled in a profile folder. An unpacked one whose folder is gone doesn't
+/// count: the browser can't load it.
 fn both_on(profile_dir: &Path, ext_dir: &Path) -> bool {
     EXTENSION_IDS.iter().all(|id| matches!(ext_state_of(profile_dir, ext_dir, id), Ext::On { .. } | Ext::Store))
+        && !installed(profile_dir, EXTENSION_ID).is_some_and(|(_, p)| p.is_absolute() && !p.join("manifest.json").is_file())
 }
 
 /// One extension ID in a profile folder: Secure Preferences first (where unpacked extensions are kept), then Preferences.
 fn ext_state_of(profile_dir: &Path, ext_dir: &Path, id: &str) -> Ext {
-    for file in ["Secure Preferences", "Preferences"] {
-        let Some(v) = read_json(&profile_dir.join(file)) else { continue };
-        let Some(e) = v.pointer(&format!("/extensions/settings/{id}")) else { continue };
-        let reasons = match &e["disable_reasons"] {
-            Value::Number(n) => n.as_i64() != Some(0),
-            Value::Array(a) => !a.is_empty(),
-            _ => false,
-        };
-        if reasons || e["state"].as_i64() == Some(0) {
-            return Ext::Disabled;
-        }
-        if id == STORE_EXTENSION_ID {
-            return Ext::Store;
-        }
-        let ours = e["path"].as_str().is_some_and(|p| same_dir(Path::new(p), ext_dir));
-        return Ext::On { ours };
+    let Some((e, path)) = installed(profile_dir, id) else { return Ext::Missing };
+    let reasons = match &e["disable_reasons"] {
+        Value::Number(n) => n.as_i64() != Some(0),
+        Value::Array(a) => !a.is_empty(),
+        _ => false,
+    };
+    if reasons || e["state"].as_i64() == Some(0) {
+        Ext::Disabled
+    } else if id == STORE_EXTENSION_ID {
+        Ext::Store
+    } else {
+        Ext::On { ours: same_dir(&path, ext_dir) }
     }
-    Ext::Missing
+}
+
+/// The browser's record of an installed extension, and where its files are. Removing one can leave its entry
+/// behind, empty: only an installed one records a path.
+fn installed(profile_dir: &Path, id: &str) -> Option<(Value, PathBuf)> {
+    ["Secure Preferences", "Preferences"].iter().find_map(|file| {
+        let v = read_json(&profile_dir.join(file))?;
+        let e = v.pointer(&format!("/extensions/settings/{id}"))?;
+        let path = PathBuf::from(e["path"].as_str()?);
+        Some((e.clone(), path))
+    })
 }
 
 // ---- doing things ----
@@ -590,12 +598,12 @@ pub fn unpack(dir: &Path) -> io::Result<bool> {
     Ok(changed)
 }
 
-/// How to load abu in a profile: the same in every browser.
+/// How to add abu to a profile: from the Chrome Web Store, or unpacked where the store can't be used.
 pub fn load_steps(dir: &Path) -> Vec<String> {
     vec![
-        "Paste chrome://extensions into the address bar.".into(),
-        "Turn on Developer mode (top right).".into(),
-        format!("Choose Load unpacked and pick {} (the guide has a Copy button for it).", tilde(dir)),
+        format!("Open {STORE_URL}"),
+        "Click Add to Chrome (your browser may put its own name there), then Add extension.".into(),
+        format!("No Web Store? In chrome://extensions turn on Developer mode, click Load unpacked and pick {}.", tilde(dir)),
     ]
 }
 
@@ -624,14 +632,18 @@ impl Guide {
 
     /// The address the user pastes for this step; `id` is the extension's, for its details page.
     pub fn page(self, id: &str) -> String {
-        if self == Guide::FileAccess { format!("chrome://extensions/?id={id}") } else { "chrome://extensions".into() }
+        match self {
+            Guide::Load => STORE_URL.into(),
+            Guide::FileAccess => format!("chrome://extensions/?id={id}"),
+            Guide::TurnOn | Guide::Reload => "chrome://extensions".into(),
+        }
     }
 }
 
 /// Writes the guide next to the extension folder; its file URL.
 fn write_guide(ext_dir: &Path, id: &str) -> io::Result<String> {
     let dir = serde_json::to_string(&ext_dir.to_string_lossy()).unwrap().replace("</", "<\\/");
-    let html = GUIDE.replace("{{ID}}", id).replace("{{DIR}}", &dir);
+    let html = GUIDE.replace("{{ID}}", id).replace("{{DIR}}", &dir).replace("{{STORE}}", STORE_URL);
     let path = ext_dir.parent().ok_or_else(|| io::Error::other("the extension folder has no parent"))?.join("setup.html");
     write_atomic(&path, html.as_bytes())?;
     let enc: String = path
@@ -655,7 +667,9 @@ pub enum Next {
     Start,
     /// The host entry starts another program: replace it, once the user says so.
     Replace,
-    /// Load the extension in this profile (index into `profiles`).
+    /// Both copies of the extension are on in this profile: the user removes the unpacked one.
+    RemoveCopy(usize),
+    /// Add the extension to this profile (index into `profiles`).
     Load(usize),
     /// The extension is turned off in this profile.
     TurnOn(usize),
@@ -698,6 +712,10 @@ impl BrowserState {
             let start = after.map_or(0, |a| a + 1);
             (0..n).map(|i| (start + i) % n).find(|&i| f(&self.profiles[i]))
         };
+        // Two copies first: anything else could be done to the one that is about to go.
+        if let Some(i) = find(&|p| p.twin) {
+            return Next::RemoveCopy(i);
+        }
         // A connected profile that needs something first, then the rest; loading comes before turning on.
         if let Some(i) = find(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             return Next::Reload(i);
@@ -839,7 +857,7 @@ impl BrowserState {
         if let Some((n, p)) = pick(&|p| p.ext == Ext::Disabled) {
             add(Level::Action, format!("Extension turned off in {}", which(n, p)), "Turn on Auren Browser Use in chrome://extensions.".into());
         }
-        if let Some((n, p)) = pick(&|p| p.ext == (Ext::On { ours: false })) {
+        if let Some((n, p)) = pick(&|p| p.ext == (Ext::On { ours: false }) && !p.twin) {
             add(
                 Level::Info,
                 format!("Extension loads from another folder in {}", which(n, p)),
@@ -946,7 +964,8 @@ mod tests {
         let html = std::fs::read_to_string(d.join("setup.html")).unwrap();
         assert!(html.contains(&format!("chrome://extensions/?id={STORE_EXTENSION_ID}")) && !html.contains(EXTENSION_ID));
         assert_eq!(Guide::FileAccess.page(STORE_EXTENSION_ID), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
-        assert_eq!(Guide::Load.page(STORE_EXTENSION_ID), "chrome://extensions");
+        assert_eq!(Guide::Load.page(STORE_EXTENSION_ID), STORE_URL);
+        assert!(html.contains(&format!("href=\"{STORE_URL}\"")) && STORE_URL.ends_with(STORE_EXTENSION_ID));
     }
 
     #[test]
@@ -1253,6 +1272,8 @@ mod tests {
         assert_eq!(ext_state(&d, &ext), Ext::Missing);
         fs::write(d.join("Preferences"), json!({"extensions": {"settings": {"other": {}}}}).to_string()).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Missing);
+        fs::write(d.join("Preferences"), settings(json!({}))).unwrap(); // what removing it leaves behind
+        assert_eq!(ext_state(&d, &ext), Ext::Missing);
         fs::write(d.join("Preferences"), settings(json!({"path": "/elsewhere", "state": 1}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::On { ours: false });
         // Secure Preferences wins.
@@ -1275,13 +1296,13 @@ mod tests {
         assert_eq!(ext_state(&d, &ext), Ext::Store);
         assert_eq!(Ext::Store.id(), STORE_EXTENSION_ID);
         assert_eq!(Ext::On { ours: true }.id(), EXTENSION_ID);
-        fs::write(d.join("Preferences"), store(json!({"state": 1, "disable_reasons": [1]}))).unwrap();
+        fs::write(d.join("Preferences"), store(json!({"path": "1.0_0", "state": 1, "disable_reasons": [1]}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Disabled);
         // Both installed: an enabled one wins over a turned-off one, whichever it is...
         fs::write(d.join("Secure Preferences"), settings(json!({"path": "/elsewhere", "state": 1}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::On { ours: false });
-        fs::write(d.join("Secure Preferences"), settings(json!({"state": 0}))).unwrap();
-        fs::write(d.join("Preferences"), store(json!({"state": 1}))).unwrap();
+        fs::write(d.join("Secure Preferences"), settings(json!({"path": "/elsewhere", "state": 0}))).unwrap();
+        fs::write(d.join("Preferences"), store(json!({"path": "1.0_0", "state": 1}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Store);
         // ...and with both enabled, the unpacked one.
         fs::write(d.join("Secure Preferences"), settings(json!({"path": "/elsewhere", "state": 1}))).unwrap();
@@ -1337,7 +1358,7 @@ mod tests {
             json!({"profile": {"info_cache": {"Default": {"name": "Personal", "user_name": ""}, "Profile 2": {"name": "Work", "user_name": ""}}}}).to_string(),
         )
         .unwrap();
-        fs::write(udd.join("Default/Preferences"), settings_for(STORE_EXTENSION_ID, json!({"state": 1}))).unwrap();
+        fs::write(udd.join("Default/Preferences"), settings_for(STORE_EXTENSION_ID, json!({"path": "1.0_0", "state": 1}))).unwrap();
         let live = |install: &str| [Live {
             browser: "brave".into(),
             user_data_dir: udd.to_string_lossy().into(),
@@ -1379,13 +1400,20 @@ mod tests {
         let info: Value = dirs.iter().map(|d| (d.to_string(), json!({"name": format!("P-{d}"), "user_name": ""}))).collect::<serde_json::Map<_, _>>().into();
         fs::write(udd.join("Local State"), json!({"profile": {"info_cache": info}}).to_string()).unwrap();
         let both = |pinned: Value, store: Value| json!({"extensions": {"settings": {EXTENSION_ID: pinned, STORE_EXTENSION_ID: store}}}).to_string();
-        let on = || json!({"state": 1});
-        let off = || json!({"state": 1, "disable_reasons": [1]});
-        fs::write(udd.join("Default/Preferences"), both(on(), on())).unwrap(); // both on: a twin
-        fs::write(udd.join("Profile 2/Preferences"), settings_for(STORE_EXTENSION_ID, on())).unwrap(); // only the store's
-        fs::write(udd.join("Profile 3/Preferences"), both(on(), off())).unwrap(); // unpacked on, store's turned off
-        fs::write(udd.join("Profile 4/Preferences"), both(off(), on())).unwrap(); // store's on, unpacked turned off
-        fs::write(udd.join("Profile 5/Secure Preferences"), settings(on())).unwrap(); // only the unpacked one
+        let on = |path: &Path| json!({"path": path, "state": 1});
+        let off = || json!({"path": &ext, "state": 1, "disable_reasons": [1]});
+        mkdir(&ext);
+        fs::write(ext.join("manifest.json"), "{}").unwrap();
+        let store = || on(Path::new("1.0_0"));
+        let elsewhere = d.join("elsewhere");
+        mkdir(&elsewhere);
+        fs::write(elsewhere.join("manifest.json"), "{}").unwrap();
+        fs::write(udd.join("Default/Preferences"), both(on(&elsewhere), store())).unwrap(); // both on: a twin
+        fs::write(udd.join("Profile 2/Preferences"), both(json!({}), store())).unwrap(); // the unpacked one was removed
+        fs::write(udd.join("Profile 3/Preferences"), both(on(&ext), off())).unwrap(); // unpacked on, store's turned off
+        fs::write(udd.join("Profile 4/Preferences"), both(off(), store())).unwrap(); // store's on, unpacked turned off
+        fs::write(udd.join("Profile 5/Secure Preferences"), settings(on(&ext))).unwrap(); // only the unpacked one
+        let default_dir = udd.join("Default");
         let b = inspect(brave(), Some("brave".into()), None, udd, &me, &ext, &[]);
         let twins: Vec<bool> = b.profiles.iter().map(|p| p.twin).collect();
         let order: Vec<&str> = b.profiles.iter().map(|p| p.profile.dir.as_str()).collect();
@@ -1396,6 +1424,16 @@ mod tests {
         assert_eq!(problem.text, "Both copies of the extension are on in P-Default: only one can connect");
         assert_eq!(problem.level, Level::Action);
         assert!(problem.fix.contains("Turn off or remove the unpacked one") && problem.fix.contains("store copy updates itself"), "{}", problem.fix);
+        // the unpacked copy is the one to go, so nothing tells them to load abu's folder instead
+        assert!(!b.problems(&ext).iter().any(|p| p.text.contains("another folder")));
+        // and it comes before anything else that could be done
+        let mut registered = b.clone();
+        registered.manifest = Manifest::Ok;
+        let default = order.iter().position(|d| *d == "Default").unwrap();
+        assert_eq!(registered.next(None), Next::RemoveCopy(default));
+        // a folder that has been deleted can't be loaded, so there is no second copy to remove
+        fs::remove_dir_all(&elsewhere).unwrap();
+        assert!(!both_on(&default_dir, &ext));
         // with none of them a twin there is nothing to say
         let mut single = b.clone();
         single.profiles.retain(|p| !p.twin);

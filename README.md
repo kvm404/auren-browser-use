@@ -36,11 +36,21 @@ The extension is inside the program, so there is nothing else to download. To bu
 abu setup brave        # or chrome, chromium, helium, vivaldi, edge; with no name, every browser you have
 ```
 
-This lets the browser start abu and opens a short guide in the browser. Browsers only let *you* load an extension
-that isn't from their store, so do this once per browser profile:
+This lets the browser start abu and opens a short guide in the browser. Only *you* can add an extension, so do this
+once per browser profile: open [abu in the Chrome Web Store](https://chromewebstore.google.com/detail/bmmgmgfkcpleokihmkckkpmfkipageam),
+click **Add to Chrome** (your browser may put its own name there), then **Add extension**. The store keeps it up to
+date. For file uploads, also turn on **Allow access to file URLs** on its details page.
 
-1. paste `chrome://extensions` into the address bar (the guide has copied it for you) and turn on **Developer mode**;
+<details>
+<summary>No Web Store in your browser, or working on abu itself?</summary>
+
+1. paste `chrome://extensions` into the address bar and turn on **Developer mode**;
 2. click **Load unpacked** and choose `~/.local/share/abu/extension`.
+
+Keep only one of the two copies on in a profile: just one of them can connect. Switching to the store copy, remove
+the unpacked one first.
+
+</details>
 
 **3. Connect your agent**
 
@@ -76,8 +86,8 @@ command above again. Then:
 abu setup
 ```
 
-and click **Reload** on the extension in `chrome://extensions`. A profile still running an older build shows up as
-the next step on the setup screen (`abu`).
+The store copy of the extension updates itself. An unpacked one needs **Reload** in `chrome://extensions`, and a
+profile still running an older build shows up as the next step on the setup screen (`abu`).
 
 ### Building from source
 

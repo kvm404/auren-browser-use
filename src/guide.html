@@ -24,21 +24,30 @@
   button:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
   .hint { color: var(--soft); font-size: .9rem; margin: 0; }
   .done { border-top: 1px solid var(--line); padding-top: 1.25rem; color: var(--soft); }
+  a { color: var(--go); }
+  summary { cursor: pointer; color: var(--soft); margin: 0 0 1.4rem; }
   [hidden] { display: none; }
 </style>
 <main>
   <section data-step="load">
     <h1>Connect this profile to abu</h1>
-    <p class="lede">Once per profile. Chrome lets only you load an extension, so these clicks are yours.</p>
+    <p class="lede">Once per profile. Only you can add an extension, so these clicks are yours.</p>
     <ol>
-      <li>Open the extensions page.
-        <div class="copy"><code data-text="page"></code><button data-copy="page">Copy</button></div>
-        <p class="hint">Click the address bar (Ctrl+L), paste and press Enter. abu tried to copy it for you already.</p></li>
-      <li>Turn on <b>Developer mode</b>, top right.</li>
-      <li>Click <b>Load unpacked</b> and choose this folder:
-        <div class="copy"><code data-text="dir"></code><button data-copy="dir">Copy</button></div>
-        <p class="hint">In the folder picker, Ctrl+L, paste, then Open.</p></li>
+      <li>Open <a href="{{STORE}}">abu in the Chrome Web Store</a>.</li>
+      <li>Click <b>Add to Chrome</b> (your browser may put its own name there), then <b>Add extension</b>.</li>
     </ol>
+    <details>
+      <summary>No Web Store in this browser?</summary>
+      <ol>
+        <li>Open the extensions page.
+          <div class="copy"><code data-text="page"></code><button data-copy="page">Copy</button></div>
+          <p class="hint">Click the address bar (Ctrl+L), paste and press Enter.</p></li>
+        <li>Turn on <b>Developer mode</b>, top right.</li>
+        <li>Click <b>Load unpacked</b> and choose this folder:
+          <div class="copy"><code data-text="dir"></code><button data-copy="dir">Copy</button></div>
+          <p class="hint">In the folder picker, Ctrl+L, paste, then Open.</p></li>
+      </ol>
+    </details>
   </section>
   <section data-step="turnon">
     <h1>Turn abu back on</h1>
