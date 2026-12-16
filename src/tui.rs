@@ -216,7 +216,7 @@ impl App {
         let name = b.name();
         let profile = |i: usize| b.profiles[i].profile.name.clone();
         match b.next(self.opened.get(&b.title()).copied()) {
-            Next::Done | Next::Unsupported => Flow::Stay,
+            Next::Done | Next::Unsupported | Next::RemoveCopy(_) => Flow::Stay,
             Next::Register => {
                 let Some(me) = self.me() else { return Flow::Stay };
                 if let Err(e) = setup::unpack(&ext_dir) {
@@ -224,7 +224,7 @@ impl App {
                     return Flow::Stay;
                 }
                 match setup::register(&b.manifest_path, &me, false) {
-                    Ok(()) => self.say(Tone::Good, format!("{name} can start abu now. Next: load the extension (Enter).")),
+                    Ok(()) => self.say(Tone::Good, format!("{name} can start abu now. Next: add the extension (Enter).")),
                     Err(RegisterError::Foreign(m)) => self.ask_replace(&b, m),
                     Err(e) => self.say(Tone::Bad, e.to_string()),
                 }
@@ -236,8 +236,8 @@ impl App {
             }
             next => {
                 let (at, guide, what) = match next {
-                    Next::Start => (None, Guide::Load, "load the extension".to_owned()),
-                    Next::Load(p) => (Some(p), Guide::Load, format!("load the extension in {}", profile(p))),
+                    Next::Start => (None, Guide::Load, "add the extension".to_owned()),
+                    Next::Load(p) => (Some(p), Guide::Load, format!("add the extension in {}", profile(p))),
                     Next::TurnOn(p) => (Some(p), Guide::TurnOn, format!("switch on Auren Browser Use in {}", profile(p))),
                     Next::Reload(p) => (Some(p), Guide::Reload, format!("click Reload on Auren Browser Use in {}", profile(p))),
                     Next::FileAccess(p) => (Some(p), Guide::FileAccess, format!("allow file access in {}", profile(p))),
@@ -437,6 +437,12 @@ fn next_heading(text: &str, w: usize) -> Line<'static> {
     Line::styled(fit(text, w), bold().fg(Color::Yellow))
 }
 
+/// The steps to add the extension, numbered. The store's address is too long for the panel, and Enter links to it.
+fn numbered_load_steps(dir: &std::path::Path) -> Vec<String> {
+    let short = |s: &String| s.replace(crate::identity::STORE_URL, "abu in the Chrome Web Store (Enter links to it)");
+    setup::load_steps(dir).iter().enumerate().map(|(n, s)| format!("{}. {}", n + 1, short(s))).collect()
+}
+
 // ---- what a row says about itself ----
 
 /// The word beside a row in the list, and its style.
@@ -449,6 +455,7 @@ fn row_status(scan: &Scan, r: Row) -> (String, Style) {
                 Next::Replace => ("Fix".into(), color(Color::Red)),
                 Next::Register | Next::Start | Next::Load(_) | Next::TurnOn(_) => ("Set up".into(), color(Color::Yellow)),
                 Next::Reload(_) => ("Update".into(), color(Color::Yellow)),
+                Next::RemoveCopy(_) => ("Two copies".into(), color(Color::Yellow)),
                 Next::FileAccess(_) => ("File access".into(), color(Color::Yellow)),
                 Next::Done if b.connected() > 0 => ("Connected".into(), color(Color::Green)),
                 Next::Done => ("Ready".into(), Style::new()),
@@ -488,7 +495,7 @@ fn enter_label(scan: &Scan, r: Row, opened: &HashMap<String, usize>) -> Option<&
         Row::Browser(i) => {
             let b = &scan.browsers[i];
             match b.next(opened.get(&b.title()).copied()) {
-                Next::Done | Next::Unsupported => None,
+                Next::Done | Next::Unsupported | Next::RemoveCopy(_) => None,
                 Next::Register => Some("let it start abu"),
                 Next::Replace => Some("replace host entry"),
                 Next::Load(_) | Next::TurnOn(_) | Next::Start => Some("open setup page"),
@@ -723,17 +730,18 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
         Next::Replace => ("Next: replace the host entry".into(), vec!["Enter, then y, points it at this abu.".into()]),
         Next::Start => {
             let mut body = vec![format!("{name} has no profile yet. Enter starts it on a setup page that walks you through it:")];
-            body.extend(setup::load_steps(&scan.ext_dir).iter().enumerate().map(|(n, s)| format!("{}. {s}", n + 1)));
-            (format!("Next: start {name} and load the extension"), body)
+            body.extend(numbered_load_steps(&scan.ext_dir));
+            (format!("Next: start {name} and add the extension"), body)
         }
         Next::Load(i) => {
             let mut body = vec![format!("Enter opens a setup page in {name} ({}) that walks you through it:", pname(i))];
-            body.extend(setup::load_steps(&scan.ext_dir).iter().enumerate().map(|(n, s)| format!("{}. {s}", n + 1)));
+            body.extend(numbered_load_steps(&scan.ext_dir));
             if b.profiles.iter().filter(|p| p.ext == Ext::Missing).count() > 1 {
                 body.push("Enter again moves on to the next profile. One profile is enough.".into());
             }
-            (format!("Next: load the extension in {}", pname(i)), body)
+            (format!("Next: add the extension in {}", pname(i)), body)
         }
+        Next::RemoveCopy(i) => (format!("Next: remove one copy in {}", pname(i)), vec![setup::TWIN_REMEDY.into()]),
         Next::TurnOn(i) => (
             format!("Next: turn the extension on in {}", pname(i)),
             vec!["Enter opens a setup page there and copies chrome://extensions: paste it, then switch on Auren Browser Use.".into()],
@@ -1009,7 +1017,7 @@ mod tests {
         // Each row: its own details and keys.
         press(&mut a, KeyCode::Down);
         let out = render(&a, 80, 24);
-        assert!(out.contains("Next: load the extension in Person 1") && out.contains("Developer mode") && out.contains("Enter open setup page"), "{out}");
+        assert!(out.contains("Next: add the extension in Person 1") && out.contains("Chrome Web Store") && !out.contains("https://") && out.contains("Enter open setup page"), "{out}");
         println!("{out}");
         press(&mut a, KeyCode::Down);
         let out = render(&a, 80, 24);
