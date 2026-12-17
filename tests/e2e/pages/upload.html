@@ -1,0 +1,21 @@
+<!doctype html>
+<title>Upload</title>
+<input type=file multiple aria-label="Files" id=many>
+<input type=file aria-label="One file" id=one>
+<p id=out role=status>nothing yet</p>
+<script>
+// What a site sees when files arrive: the events in order, then each file's name, type, size, date and a hash of
+// its bytes (what an upload would send). A * marks an event a script made, not the browser (isTrusted false).
+const log = [];
+document.addEventListener('input', e => log.push('input:' + e.target.id + (e.isTrusted ? '' : '*')));
+document.addEventListener('change', async e => {
+  log.push('change:' + e.target.id + (e.isTrusted ? '' : '*'));
+  const parts = [];
+  for (const f of e.target.files) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    parts.push([f.name, f.type, f.size, f.lastModified, hash].join('|'));
+  }
+  out.textContent = log.splice(0).join(' ') + ' => ' + parts.join(' ; ');
+});
+</script>

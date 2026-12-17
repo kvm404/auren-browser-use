@@ -120,6 +120,8 @@ struct Ext {
     stdin: Option<ChildStdin>,
     frames: Receiver<Value>,
     stderr: Receiver<String>,
+    /// What the probe answer says the extension's API is.
+    api: Option<u32>,
 }
 
 impl Ext {
@@ -141,7 +143,7 @@ impl Ext {
             let _ = err.read_to_string(&mut s);
             let _ = etx.send(s);
         });
-        Ext { stdin: child.stdin.take(), child, frames, stderr }
+        Ext { stdin: child.stdin.take(), child, frames, stderr, api: None }
     }
 
     /// Spawns the host and completes its startup (probe, policy). Returns the host and the `policy.set` params.
@@ -151,7 +153,13 @@ impl Ext {
 
     /// `start` with the extension installed under `id`.
     fn start_as(sb: &Sandbox, id: &str) -> (Ext, Value) {
+        Ext::start_with(sb, id, None)
+    }
+
+    /// `start_as` with an extension that says its API is `api` (an older one says nothing).
+    fn start_with(sb: &Sandbox, id: &str, api: Option<u32>) -> (Ext, Value) {
         let mut ext = Ext::spawn(sb);
+        ext.api = api;
         ext.answer_probe_as(sb, id);
         let policy = ext.recv();
         assert_eq!(policy["method"], "policy.set", "expected policy.set after identity, got {policy}");
@@ -176,7 +184,11 @@ impl Ext {
             json!({"profile": {"info_cache": {"Profile 2": {"name": "Work", "user_name": "w@example.com"}}}}).to_string(),
         )
         .unwrap();
-        self.reply(&probe, json!({"version": "0.1.0", "email": ""}));
+        let mut answer = json!({"version": "0.1.0", "email": ""});
+        if let Some(api) = self.api {
+            answer["api"] = json!(api);
+        }
+        self.reply(&probe, answer);
     }
 
     fn send(&mut self, v: &Value) {
@@ -694,4 +706,111 @@ fn a_slow_agent_dropped_by_the_host_keeps_its_session() {
         n += 1;
     }
     assert!(n < 600, "the host never dropped the slow client");
+}
+
+// ---------------------------------------------------------------- uploads through the extension
+
+/// A folder of ours to upload from, in the config, with one file in it.
+fn upload_folder(sb: &Sandbox, name: &str, bytes: &[u8]) -> PathBuf {
+    let dir = sb.root.join("home").join("up");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(name), bytes).unwrap();
+    sb.write_config(&format!("upload_dirs = [{:?}]\n", dir.display().to_string()));
+    fs::canonicalize(dir.join(name)).unwrap()
+}
+
+#[test]
+fn an_extension_that_can_build_files_reads_them_from_the_host_in_pieces() {
+    let sb = Sandbox::new();
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let file = upload_folder(&sb, "Report.PDF", &data);
+    let (mut ext, _) = Ext::start_with(&sb, EXTENSION_ID, Some(2));
+    let mut c = Client::open(&sb, "s1");
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file]}}));
+    let req = ext.recv();
+    assert_eq!(req["method"], "files.set");
+    let up = &req["params"]["upload"];
+    let token = up["token"].as_str().expect("a token for files that fit");
+    assert_eq!((up["files"][0]["name"].as_str(), up["files"][0]["type"].as_str(), up["files"][0]["size"].as_u64()), (Some("Report.PDF"), Some("application/pdf"), Some(data.len() as u64)));
+    assert_eq!((up["chunk"].as_u64(), req["params"]["paths"][0].as_str()), (Some(262_144), file.to_str()));
+
+    // The extension pulls the file: its ids are its own (this one equals none of the host's), and answers come back by id.
+    let mut got = Vec::new();
+    loop {
+        ext.send(&json!({"id": 5000 + got.len(), "method": "upload.read", "params": {"token": token, "file": 0, "offset": got.len()}}));
+        let r = ext.recv();
+        assert_eq!(r["id"], json!(5000 + got.len()), "{r}");
+        got.extend(base64_decode(r["result"]["data"].as_str().unwrap_or_else(|| panic!("{r}"))));
+        if r["result"]["eof"] == true {
+            break;
+        }
+    }
+    assert_eq!(got, data);
+    // Methods of its own that the host doesn't have are refused, not taken for a response.
+    ext.send(&json!({"id": 1, "method": "upload.write", "params": {}}));
+    assert_eq!(code(&ext.recv()), "unknown_method");
+
+    ext.reply(&req, json!({"files": ["Report.PDF"]}));
+    assert_eq!(c.next_line().unwrap()["result"]["files"], json!(["Report.PDF"]));
+    // The request is answered: the files can't be read any more.
+    ext.send(&json!({"id": 9, "method": "upload.read", "params": {"token": token, "file": 0, "offset": 0}}));
+    assert_eq!(code(&ext.recv()), "upload_denied");
+}
+
+#[test]
+fn files_the_extension_can_not_take_in_pieces_go_by_path_only() {
+    // an older extension says no API; a newer one gets the files' details but no token when they are too big
+    let sb = Sandbox::new();
+    let file = upload_folder(&sb, "a.txt", b"hello");
+    let (mut ext, _) = Ext::start_with(&sb, EXTENSION_ID, None);
+    let mut c = Client::open(&sb, "s1");
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file]}}));
+    let req = ext.recv();
+    assert!(req["params"].get("upload").is_none(), "{req}");
+    ext.reply(&req, json!({"files": ["a.txt"]}));
+    c.next_line().unwrap();
+    drop(ext);
+
+    let sb = Sandbox::new();
+    let file = upload_folder(&sb, "big.bin", b"");
+    fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(33 * 1024 * 1024).unwrap();
+    let (mut ext, _) = Ext::start_with(&sb, EXTENSION_ID, Some(2));
+    let mut c = Client::open(&sb, "s1");
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file]}}));
+    let req = ext.recv();
+    let up = &req["params"]["upload"];
+    assert!(up.get("token").is_none(), "{up}");
+    assert_eq!((up["limit"].as_u64(), up["files"][0]["size"].as_u64()), (Some(32 * 1024 * 1024), Some(33 * 1024 * 1024)));
+    ext.reply(&req, json!({}));
+    c.next_line().unwrap();
+}
+
+#[test]
+fn a_client_that_leaves_ends_its_uploads() {
+    let sb = Sandbox::new();
+    let file = upload_folder(&sb, "a.txt", b"hello");
+    let (mut ext, _) = Ext::start_with(&sb, EXTENSION_ID, Some(2));
+    let mut c = Client::open(&sb, "s1");
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file]}}));
+    let req = ext.recv();
+    let token = req["params"]["upload"]["token"].as_str().unwrap().to_owned();
+    drop(c);
+    std::thread::sleep(Duration::from_millis(300));
+    ext.send(&json!({"id": 1, "method": "upload.read", "params": {"token": token, "file": 0, "offset": 0}}));
+    assert_eq!(code(&ext.recv()), "upload_denied");
+}
+
+fn base64_decode(s: &str) -> Vec<u8> {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut out, mut acc, mut bits) = (vec![], 0u32, 0);
+    for b in s.bytes().filter(|b| *b != b'=') {
+        acc = acc << 6 | A.iter().position(|a| *a == b).expect("base64") as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
 }

@@ -7,6 +7,7 @@ import { AbuError, acting, fail } from "./errors";
 import * as cursor from "./cursor";
 import { cdp, chooser, dropChooser, onCdpEvent } from "./debugger";
 import * as el from "./element";
+import * as upload from "./upload";
 import { sentInput } from "./tabs";
 import { observe, observes, settle, watch, type Watch } from "./observe";
 import { shortUrl, stuck } from "./events";
@@ -847,7 +848,10 @@ export function hover(tab: number, session: string, p: P) {
 export async function setFiles(tab: number, session: string, p: P) {
   const paths: string[] = p.paths;
   if (!Array.isArray(paths) || !paths.length || !paths.every((x) => typeof x === "string")) fail("bad_request", "files.set needs paths");
-  if (!(await chrome.extension.isAllowedFileSchemeAccess())) fail("upload_denied", "uploads need \"Allow access to file URLs\" turned on for the extension");
+  // With the browser's file access on, it reads the files itself from their paths (no size limit). Otherwise the
+  // host sends their contents (upload.ts); `via: "bytes"` asks for that even when the browser could.
+  const direct = p.via !== "bytes" && (await chrome.extension.isAllowedFileSchemeAccess());
+  const plan = direct ? undefined : await upload.checkPlan(p.upload);
   return acting(async (sent) => {
     const fs = await el.frames(tab);
     const c = p.chooser !== undefined ? chooser(String(p.chooser), tab) : null;
@@ -856,15 +860,27 @@ export async function setFiles(tab: number, session: string, p: P) {
     const w = await watch(tab);
     try {
       const now = await el.gate(tab, session, t);
+      let target = t;
       if (c) {
         const f = now.get(c.frameId) ?? fail("stale_ref", "that file chooser isn't open any more");
         if (!el.frameAllowed(f, now)) fail("blocked_site", "the file chooser's frame is blocked by the site lists");
+        target = { frameId: f.id, loaderId: f.loaderId, backendNodeId: c.backendNodeId, frame: f } as el.Target;
       }
-      await el.send(tab, "DOM.setFileInputFiles", { files: paths, backendNodeId: c ? c.backendNodeId : t!.backendNodeId }).catch((e) => {
-        if (e.code === "dialog_open" || e.code === "timeout") throw e;
-        fail(c ? "stale_ref" : "bad_request", c ? "that file chooser isn't open any more" : "that element isn't a file input");
-      });
-      sent();
+      if (plan) {
+        // Nothing is sent before every piece has arrived: then the page must still be the one the input was in.
+        const recheck = async () => {
+          const again = await el.gate(tab, session, t);
+          const f = again.get(target!.frameId);
+          if (!f || f.loaderId !== target!.loaderId || !el.frameAllowed(f, again)) fail("stale_ref", "the page changed while the file was being sent");
+        };
+        await upload.attach(tab, target!, plan, recheck, sent);
+      } else {
+        await el.send(tab, "DOM.setFileInputFiles", { files: paths, backendNodeId: c ? c.backendNodeId : t!.backendNodeId }).catch((e) => {
+          if (e.code === "dialog_open" || e.code === "timeout") throw e;
+          fail(c ? "stale_ref" : "bad_request", c ? "that file chooser isn't open any more" : "that element isn't a file input");
+        });
+        sent();
+      }
       if (c) dropChooser(String(p.chooser));
       return await finish(tab, session, w, { files: paths.map((x) => x.split("/").pop()) });
     } finally {

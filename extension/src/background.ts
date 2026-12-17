@@ -2,7 +2,7 @@
  * The service worker: connects to `abu host` and answers its requests (docs/protocol.md).
  */
 import { AbuError, fail, wire } from "./errors";
-import { setSender } from "./link";
+import { answered, setSender } from "./link";
 import { getPolicy, setPolicy, type Policy } from "./policy";
 import { API, MIN_HOST_API, update, type About } from "./compat";
 import * as debug from "./debugger";
@@ -29,7 +29,7 @@ const handlers: Record<string, Handler> = {
   "identity.probe": async (p) => {
     await chrome.storage.local.set({ abuProbe: String(p.nonce) });
     const who = await chrome.identity?.getProfileUserInfo({ accountStatus: "ANY" as chrome.identity.AccountStatus }).catch(() => null);
-    return { version: build(), email: who?.email ?? "" };
+    return { version: build(), email: who?.email ?? "", api: API };
   },
   "policy.set": async (p) => {
     setPolicy({
@@ -124,6 +124,7 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 const running = new Map<string, Set<Promise<unknown>>>();
 
 function receive(msg: { id: number; method: string; params?: Params; session?: string }) {
+  if (answered(msg)) return; // the host's answer to something we asked it
   const work = onMessage(msg);
   const s = msg.session;
   if (typeof s !== "string" || msg.method === "session.end") return;

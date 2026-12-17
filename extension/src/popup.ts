@@ -14,7 +14,7 @@ interface State {
   build: string;
   conn: "starting" | "ready" | "missing" | "stopped";
   error: string;
-  about: { abu?: string; build?: string; browser?: string; profile?: string } | null;
+  about: { abu?: string; api?: number; build?: string; browser?: string; profile?: string } | null;
   /** Which side needs updating (compat.ts), and how this extension was installed. */
   update: Update;
   install: string;
@@ -231,10 +231,10 @@ function draw(s: State) {
     parts.push(notice("warn", "This extension needs a newer abu", "Update abu on this computer, then restart this browser so it starts the new one."));
   }
 
-  if (s.conn === "ready" && s.policy && s.policy.upload_dirs.length && !s.file_access) {
-    parts.push(notice("warn", "Uploads need file access",
-      "Turn on “Allow access to file URLs” for this extension so agents can attach files.",
-      h("div", { class: "actions" }, h("button", { type: "button", "data-key": "files", click: openDetails }, "Open extension settings"))));
+  // From abu API 2 the host sends a file's contents itself, so the browser's file access isn't needed for uploads.
+  if (s.conn === "ready" && s.policy && s.policy.upload_dirs.length && !s.file_access && (s.about?.api ?? 0) < 2) {
+    parts.push(notice("warn", "Uploads need a newer abu",
+      "This abu can't send files to the extension. Update abu on this computer, then restart this browser so it starts the new one."));
   }
 
   if (s.conn === "ready") parts.push(agents(s));
@@ -299,11 +299,6 @@ function reload(held: number) {
 async function retry() {
   await ask("retry").catch(() => {});
   setTimeout(() => void refresh(), 400);
-}
-
-function openDetails() {
-  void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
-  window.close();
 }
 
 void refresh();

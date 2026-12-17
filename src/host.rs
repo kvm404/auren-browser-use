@@ -9,6 +9,7 @@
 use crate::config::{self, Config};
 use crate::identity::{self, Browser, Identity};
 use crate::proto;
+use crate::uploads::{self, Opened, Stages};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -121,6 +122,8 @@ struct Pending {
     id: Value,
     method: String,
     in_flight: Arc<AtomicUsize>,
+    /// The upload the extension reads from while this request runs: over when it answers.
+    token: Option<String>,
 }
 
 /// The socket and sidecar we published, removed when we go (only if they are still ours). The Drop covers
@@ -166,6 +169,9 @@ struct Host {
     identity: Identity,
     policy: Value,
     extension: String,
+    /// The extension's API (setup.rs): from 2 it can take a file's contents from the host.
+    ext_api: u32,
+    stages: Stages,
     published: Published,
 }
 
@@ -235,13 +241,32 @@ impl Host {
             c.out.close();
         }
         self.pending.lock().unwrap().retain(|_, p| p.client != client);
+        self.stages.drop_client(client);
     }
 
-    /// A message from the extension: a response to route back, or an event to fan out.
-    fn from_extension(&self, mut msg: Value) {
-        if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+    /// A message from the extension: a request of its own, a response to route back, or an event to fan out.
+    fn from_extension(self: &Arc<Self>, mut msg: Value) {
+        if let Some(method) = msg.get("method").and_then(Value::as_str) {
+            // Checked first: the extension's ids are its own and may equal one of ours.
+            let (id, params) = (msg.get("id").cloned().unwrap_or(Value::Null), msg.get("params").cloned().unwrap_or(Value::Null));
+            if method == "upload.read" {
+                let host = self.clone();
+                // A thread each: a slow disk must not hold up the relay.
+                std::thread::spawn(move || {
+                    host.to_extension(&match host.stages.read(&params) {
+                        Ok(result) => json!({"id": id, "result": result}),
+                        Err((code, message)) => proto::error(&id, code, message),
+                    });
+                });
+            } else {
+                self.to_extension(&proto::error(&id, "unknown_method", "no such method"));
+            }
+        } else if let Some(id) = msg.get("id").and_then(Value::as_u64) {
             let Some(p) = self.pending.lock().unwrap().remove(&id) else { return }; // a ping's answer
             p.in_flight.fetch_sub(1, Ordering::Relaxed);
+            if let Some(t) = &p.token {
+                self.stages.remove(t);
+            }
             msg["id"] = p.id;
             if p.method == "status" {
                 if let Some(r) = msg.get_mut("result").and_then(Value::as_object_mut) {
@@ -289,26 +314,42 @@ impl Host {
         if !params.is_object() {
             return no("bad_request", "params must be an object");
         }
+        let mut opened = vec![];
         if method == "files.set" {
             // Read now, not at startup: a change in `abu` setup applies without restarting the browser.
             let dirs = config::load().map(|c| c.upload_dirs);
             match dirs.and_then(|d| upload_paths(&d, &params)) {
-                Ok(paths) => params["paths"] = json!(paths),
+                Ok(files) => {
+                    params["paths"] = json!(files.iter().map(|f| &f.path).collect::<Vec<_>>());
+                    opened = files;
+                }
                 Err(m) => return no("upload_denied", &m),
             }
         }
         if in_flight.load(Ordering::Relaxed) >= MAX_IN_FLIGHT {
             return no("busy", "too many requests in flight on this connection");
         }
+        // An extension that can build files from what we send gets the files' details, and the means to read
+        // them when they fit; it uses the browser's own file access instead when that is on.
+        let mut token = None;
+        if !opened.is_empty() && self.ext_api >= uploads::BYTES_API {
+            token = uploads::fits(&opened).then(|| random_hex(16));
+            params["upload"] = uploads::plan(&opened, token.as_deref());
+        }
         let ext_id = self.id();
         let envelope = json!({"id": ext_id, "method": method, "params": params, "session": session});
         if serde_json::to_vec(&envelope).map_or(true, |b| b.len() > proto::MAX_TO_BROWSER) {
             return no("too_large", "the request is over the browser's 1 MiB message limit");
         }
+        if let Some(t) = &token {
+            if !self.stages.add(client, t, opened) {
+                return no("busy", "too many uploads are being read at once");
+            }
+        }
         in_flight.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().unwrap().insert(
             ext_id,
-            Pending { client, id: id.clone(), method: method.into(), in_flight: in_flight.clone() },
+            Pending { client, id: id.clone(), method: method.into(), in_flight: in_flight.clone(), token },
         );
         self.to_extension(&envelope);
         None
@@ -337,8 +378,9 @@ impl Host {
     }
 }
 
-/// The files to upload, resolved (symlinks followed) and each inside one of `dirs` (config's `upload_dirs`).
-fn upload_paths(dirs: &[String], params: &Value) -> Result<Vec<String>, String> {
+/// The files to upload, resolved (symlinks followed), each inside one of `dirs` (config's `upload_dirs`) and
+/// opened: the checks are about the file held, not about a name that could point elsewhere a moment later.
+fn upload_paths(dirs: &[String], params: &Value) -> Result<Vec<Opened>, String> {
     let paths = params.get("paths").and_then(Value::as_array).filter(|p| !p.is_empty());
     let paths = paths.ok_or("files.set needs paths: a list of files")?;
     if dirs.is_empty() {
@@ -352,14 +394,15 @@ fn upload_paths(dirs: &[String], params: &Value) -> Result<Vec<String>, String> 
                 return Err("upload paths must be absolute".into());
             }
             let real = fs::canonicalize(p).map_err(|_| "a file to upload doesn't exist".to_owned())?;
-            if !real.is_file() {
-                return Err("only files can be uploaded".into());
-            }
+            let file = Opened::open(&real)?;
             if !dirs.iter().any(|d| real.starts_with(d)) {
                 return Err("a file to upload isn't inside the folders in upload_dirs".into());
             }
             identity::secure_path(&real, false).map_err(|e| format!("not uploading: another user could swap the file or a folder above it ({e})"))?;
-            Ok(real.to_string_lossy().into_owned())
+            if !file.is_at(&real) {
+                return Err("a file to upload was replaced while it was checked".into());
+            }
+            Ok(file)
         })
         .collect()
 }
@@ -384,7 +427,7 @@ pub fn run() -> Result<(), String> {
     let mut out = io::stdout();
     let mut next = 1u64;
 
-    let (profile, version, email) = probe(&browser, &mut stdin, &mut out, &mut next)?;
+    let (profile, version, email, ext_api) = probe(&browser, &mut stdin, &mut out, &mut next)?;
     let identity = Identity::new(&browser, &profile, &email);
     let policy = policy_of(&config);
     // `about` is for the extension's popup only: whom it serves, and the build this abu ships (when the browser
@@ -416,6 +459,8 @@ pub fn run() -> Result<(), String> {
         identity,
         policy,
         extension: version,
+        ext_api,
+        stages: Stages::default(),
         published,
     });
     started.store(true, Ordering::Relaxed);
@@ -423,6 +468,7 @@ pub fn run() -> Result<(), String> {
         let host = host.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(HEARTBEAT);
+            host.stages.sweep();
             host.to_extension(&json!({"id": host.id(), "method": "ping", "params": {}}));
         });
     }
@@ -476,16 +522,17 @@ fn call(stdin: &mut impl Read, out: &mut impl Write, next: &mut u64, method: &st
 
 /// Finds our profile: the extension stores a fresh nonce, we look for the one folder holding it. A LevelDB
 /// record can be split across a block boundary, so a miss is retried with a new nonce.
-fn probe(b: &Browser, stdin: &mut impl Read, out: &mut impl Write, next: &mut u64) -> Result<(String, String, String), String> {
+fn probe(b: &Browser, stdin: &mut impl Read, out: &mut impl Write, next: &mut u64) -> Result<(String, String, String, u32), String> {
     let mut last = String::new();
     for _ in 0..PROBE_TRIES {
         let nonce = random_hex(16);
         let r = call(stdin, out, next, "identity.probe", json!({"nonce": nonce}))?;
         let version = r.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
         let email = r.get("email").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let api = r.get("api").and_then(Value::as_u64).map_or(0, |n| n as u32); // an older extension doesn't say
         for _ in 0..3 {
             match identity::profile_holding(&b.user_data_dir, &nonce) {
-                Ok(p) => return Ok((p, version, email)),
+                Ok(p) => return Ok((p, version, email, api)),
                 Err(e) if e.contains("several") => return Err(e),
                 Err(e) => last = e,
             }
