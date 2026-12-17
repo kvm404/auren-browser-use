@@ -38,7 +38,7 @@ const handlers: Record<string, Handler> = {
       upload_dirs: (p.upload_dirs ?? []).map(String),
       idle_detach: Number(p.idle_detach) || 30,
       cursor: p.cursor !== false,
-    } satisfies Policy);
+    } satisfies Policy, Number(p.about?.api) || 0);
     about = p.about && typeof p.about === "object" ? p.about : null;
     conn = "ready";
     return {};

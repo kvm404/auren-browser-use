@@ -8,6 +8,10 @@ import { fail } from "./errors";
 import { ask } from "./link";
 import * as el from "./element";
 import { updatesItself } from "./compat";
+import { hostApi } from "./policy";
+
+/** The first abu API that answers `upload.read`. A plan from an older one is not from the host: a client sent it. */
+const HOST_API = 2;
 
 /** What the host says about an upload (src/uploads.rs `plan`). `token` is missing when the files are too many or too big. */
 export interface Plan {
@@ -22,7 +26,7 @@ export interface Plan {
 // `abuUpload` stays out of the page's own scripts, which can't see this world.
 const BEGIN = `function(files) {
   if (this.tagName !== 'INPUT' || this.type !== 'file') return 'not_input';
-  if (this.disabled) return 'disabled';
+  if (this.matches(':disabled')) return 'disabled';
   if (this.webkitdirectory) return 'directory';
   if (files.length > 1 && !this.multiple) return 'single';
   globalThis.abuUpload = {files: files.map(f => ({...f, parts: [], got: 0}))};
@@ -43,6 +47,8 @@ const COMMIT = `function() {
   const up = globalThis.abuUpload;
   delete globalThis.abuUpload;
   if (!up || up.files.some(f => f.got !== f.size)) return 'incomplete';
+  // the input may have changed while the files travelled
+  if (!this.isConnected || this.type !== 'file' || this.matches(':disabled') || this.webkitdirectory || (up.files.length > 1 && !this.multiple)) return 'changed';
   const list = new DataTransfer();
   for (const f of up.files) list.items.add(new File(f.parts, f.name, {type: f.type, lastModified: f.modified}));
   this.files = list.files;
@@ -68,7 +74,7 @@ async function orSwitch(): Promise<string> {
 
 /** Refuses, before anything is sent, an upload that has no way through: the host didn't offer the files, or they are too many or too big. */
 export async function checkPlan(plan: Plan | undefined): Promise<Plan> {
-  if (!plan) fail("upload_denied", `this abu can't send a file's contents to the extension: update abu${await orSwitch()}`);
+  if (!plan || hostApi() < HOST_API) fail("upload_denied", `this abu can't send a file's contents to the extension: update abu${await orSwitch()}`);
   if (!plan!.token) {
     const mb = Math.round(plan!.limit / (1024 * 1024));
     fail("upload_denied", `that is more than an upload can carry without file access: at most ${plan!.max_files} files and ${mb} MiB together${await orSwitch()}`);

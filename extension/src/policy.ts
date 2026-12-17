@@ -9,6 +9,7 @@ export interface Policy {
 }
 
 let policy: Policy | null = null;
+let api = 0;
 
 /** A host pattern as the URL parser sees hosts (IDN to punycode, case, trailing dot). Unparseable patterns
  * are refused: dropping one could widen an allow list. */
@@ -18,10 +19,13 @@ export function host(pattern: string): string {
   return h;
 }
 
-export const setPolicy = (p: Policy | null) => {
+/** `hostApi` is the API number of the abu that sent the policy (docs/protocol.md, "Versions"): 0 when it doesn't say. */
+export const setPolicy = (p: Policy | null, hostApi = 0) => {
   policy = p && { ...p, allow: p.allow.map(host), block: p.block.map(host) };
+  api = p ? hostApi : 0;
 };
 export const getPolicy = () => policy;
+export const hostApi = () => api;
 
 /** Whether a page at `url` may be acted on: http(s) and about:blank only, block wins, a non-empty allow limits. */
 export function allows(url: string): boolean {

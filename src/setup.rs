@@ -82,9 +82,10 @@ pub struct ProfileState {
 }
 
 impl ProfileState {
-    /// Whether an agent can attach files here: the extension takes a file's contents from abu (API 2 or later), or
-    /// the browser's own file access is on. `None` until connected, or when the extension said neither.
-    pub fn uploads_work(&self) -> Option<bool> {
+    /// Whether the connected extension can attach files: it takes their contents from abu (API 2 or later), or the
+    /// browser's own file access is on. Says nothing of the abu that is running (a newer one on disk may not be
+    /// started yet) or of whether uploads are turned on. `None` until connected, or when the extension said neither.
+    pub fn extension_can_upload(&self) -> Option<bool> {
         if !self.connected || (self.file_access.is_none() && self.api.is_none()) {
             return None;
         }
@@ -96,7 +97,7 @@ impl ProfileState {
     /// file-matching permissions, which the store won't approve for that), but its next update will take them.
     /// What is connected says which kind it is: the browser's preferences may still list another entry.
     pub fn waits_for_extension_update(&self) -> bool {
-        self.self_updating && self.uploads_work() == Some(false)
+        self.self_updating && self.extension_can_upload() == Some(false)
     }
 
     pub fn label(&self) -> &'static str {
@@ -1376,11 +1377,11 @@ mod tests {
         // access switch, and needs none: this abu sends the files' contents (API 2)
         let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal", API));
         assert_eq!((b.profiles[0].connected, b.profiles[0].fit, b.profiles[0].self_updating), (true, Fit::Fine, true));
-        assert_eq!((b.next(None), b.profiles[0].uploads_work()), (Next::Done, Some(true)));
+        assert_eq!((b.next(None), b.profiles[0].extension_can_upload()), (Next::Done, Some(true)));
         assert!(!b.problems(&ext).iter().any(|p| p.text.contains("Uploads")));
         // the store's first build (API 1) can't take them, and there is nothing to turn on: only said, as information
         let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal", 1));
-        assert_eq!((b.next(None), b.profiles[0].uploads_work()), (Next::Done, Some(false)));
+        assert_eq!((b.next(None), b.profiles[0].extension_can_upload()), (Next::Done, Some(false)));
         let found = b.problems(&ext);
         let said = found.iter().find(|p| p.text.starts_with("Uploads from disk need a newer extension in Personal")).expect("said");
         assert_eq!(said.level, Level::Info);
@@ -1389,7 +1390,7 @@ mod tests {
         let mut on = live("normal", 1);
         on[0].file_access = Some(true);
         let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &on);
-        assert_eq!(b.profiles[0].uploads_work(), Some(true));
+        assert_eq!(b.profiles[0].extension_can_upload(), Some(true));
         assert!(!b.problems(&ext).iter().any(|p| p.text.contains("Uploads")));
     }
 

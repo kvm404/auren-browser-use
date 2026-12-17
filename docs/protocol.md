@@ -452,10 +452,13 @@ trusted events), else this one, or this one whenever `files.set` says `via: "byt
    64 MiB, the host's to the extension only 1 MiB). Before the input is touched the page, frame and loader are
    checked again; then `input.files` is set and `input` and `change` are dispatched.
 4. The host drops the files when the extension answers, when the client leaves, or after 60 s without a read.
-   A file whose size or date changed while it was read fails the upload (`upload_denied`).
+   A file whose size, modification time or status-change time differs at the end of the read fails the upload
+   (`upload_denied`). The host also drops what it holds if the file it opened is not at the checked path any more
+   (a folder above it swapped for a link), and takes at most 256 paths in one `files.set`.
 
 Limits of this way: the events are made by a script (`isTrusted` is false), so a site that insists on trusted events
-doesn't accept them; directory pickers and files over 32 MiB or more than 16 files need the browser's file access.
+doesn't accept them; more than 16 files or 32 MiB need the browser's file access, and directory pickers can't be
+uploaded either way.
 A host that is too old to send `upload` makes the extension refuse with "this abu can't send a file's contents";
 an extension that is too old ignores `upload` and fails as before ("uploads need Allow access to file URLs").
 

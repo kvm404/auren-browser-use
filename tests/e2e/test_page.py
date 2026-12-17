@@ -598,8 +598,11 @@ class Page(unittest.TestCase):
         tab, s = self.open("upload.html")
         many, one = ref(s["snapshot"], "button", "Files"), ref(s["snapshot"], "button", "One file")
         said = lambda: self.c.call("page.eval", tab=tab, expression="document.getElementById('out').textContent")["value"]
+        held = lambda: self.c.call("page.eval", tab=tab, expression="[many.files.length, one.files.length]")["value"]
+        self.assertEqual(held(), [0, 0])
 
         r = self.c.call("files.set", tab=tab, ref=many, via="bytes", paths=[str(up / "pic.png"), str(up / "Notes.TXT"), str(up / "empty.csv")])
+        self.assertEqual(held(), [3, 0])
         self.assertEqual(r["files"], ["pic.png", "Notes.TXT", "empty.csv"])
         events, _, files = said().partition(" => ")
         self.assertEqual(events, "input:many* change:many*")      # both bubble, input first, as for a real pick; made by a script
@@ -618,6 +621,9 @@ class Page(unittest.TestCase):
         self.assertEqual(e.applied, "no")
         self.assertIn("more than an upload can carry", str(e))
         self.assertTrue(said().startswith("input:many* change:many* =>"), "the refused uploads changed nothing")
+        self.assertEqual(held(), [3, 0], "no refused upload left files in an input")
+        self.fails("upload_denied", "files.set", tab=tab, ref=one, via="bytes", paths=["/etc/hostname"])
+        self.assertEqual(held(), [3, 0])
 
         # the same big file goes by path when the browser's file access is on: no limit there, and the browser's own events
         r = self.c.call("files.set", tab=tab, ref=many, paths=[str(up / "big.bin")])
