@@ -53,7 +53,9 @@ What abu does give you:
 
 - a **block list** and an optional **allow list** of sites in `~/.config/abu/config.toml`: abu refuses to read or
   act on a blocked site, in any tab or frame;
-- file uploads **only from folders you name** (`upload_dirs`);
+- file uploads **only from folders you name** (`upload_dirs`): when an agent asks, abu reads the file there and
+  hands its contents to the extension, which puts it in the page you pointed the agent at. Nothing else reads files,
+  and nothing leaves your computer except what that page then does with the file;
 - tabs an agent can use **only if it opened or claimed them**, and it never closes tabs you opened;
 - Chrome's own "started debugging this browser" bar while an agent is attached, which you can cancel at any
   time. abu lets go of the page when the agent's turn ends or after 30 idle seconds.

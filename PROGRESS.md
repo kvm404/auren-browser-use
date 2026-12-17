@@ -411,7 +411,19 @@ The store rejected a 0.1.2 build for `activeTab` ("Use of Permissions": requeste
 gone, and so is any other permission whose only purpose would be the switch (an optional or required `file:///*`
 host permission counts the same way; checked in Chromium's source). 0.1.2 therefore ships as abu only: setup and
 doctor stop asking for a switch that a store install doesn't have, and say that uploads from disk need the unpacked
-copy for now. Uploads without the switch (the host sends the file's bytes through the extension) are next, as 0.1.3.
+copy for now. Uploads without the switch followed as 0.1.3.
+
+### Uploads without the switch (0.1.3, API 2)
+The host opens the file and the extension asks for its contents in 256 KiB pieces over its own native connection,
+then builds the `File`s in the page (docs/protocol.md, "Uploads"), so a store install uploads with no switch and no
+permission the store would refuse. Decisions: the host opens a file before it checks it (no race with a swap of
+the path); a stage is dropped when the extension answers, the client leaves, or 60 s pass (8 at once); the size
+cap is 16 files and 32 MiB, because the pieces are measured at 8 to 10 MB/s through the real extension (1 MiB in
+0.4 s, 32 MiB in 3.3 s, hashes equal); the events the page sees are script-made (`isTrusted` false); with the switch on the
+extension still uses the browser's own way, whose events are trusted. Checked: unit and host tests, the e2e suite, a packed
+install without file access in headless Chromium (3 MB, empty and text files, hashes equal), and the version
+pairings: old abu with the new extension says "update abu"; the new abu with the old store extension behaves as
+before. Not done: files in out-of-process frames beyond the one the page's input is in, directory pickers.
 
 ## Next step
 

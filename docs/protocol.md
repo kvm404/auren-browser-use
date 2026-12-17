@@ -62,7 +62,7 @@ The first request on a connection must be `hello`. Anything else first gets `no_
 | `not_focused` | `input.press` with a `ref`: focus isn't in that field |
 | `expect_failed` | a guard in `expect` didn't hold; `error.data` says which |
 | `dialog_open` | a JavaScript dialog blocks the page: answer it with `dialog.answer`. `error.data` is `{dialog: {id, type, message, default}, answerable, untrusted: true}`; `answerable: false` when abu lost the debugger attachment that saw the dialog open (Chrome lets no other answer it): the user has to answer it in the browser. The `dialog_open` that `tabs.close` itself returns has no `error.data` |
-| `upload_denied` | a path is outside `upload_dirs`, or file URL access is off |
+| `upload_denied` | a path is outside `upload_dirs` or isn't a plain file; the files are too many or too big to send without the browser's file access (16 files, 32 MiB together); this abu or the extension is too old to send them (the message says which); or a file changed while it was being sent |
 | `user_cancelled` | the user cancelled debugging in this tab; allowed again after `turn.end` (one without `keep_cancel`) |
 | `debugger_busy` | DevTools or another extension is debugging the tab |
 | `extension_frame` | another extension has a frame in the page, and Chrome doesn't let abu debug a page while it does (abu retries for ~3 s first; `error.data.detail` has Chrome's words). Password managers show one while a form field has focus; `page.navigate` still works |
@@ -83,7 +83,8 @@ Every page and input method takes `tab` (a Chrome tab id) and needs the tab held
 - `policy`: `{allow: [...], block: [...], upload_dirs: [...], idle_detach, cursor}` as enforced.
 
 **`status`** → `{identity, extension, api, min_host_api, install, file_access, attached: [tab], sessions: {name: [{tab, how}]}}`.
-`file_access`: whether "Allow access to file URLs" is on (uploads need it). `extension` is the extension's build;
+`file_access`: whether "Allow access to file URLs" is on (uploads that read from disk in the browser need it; since API 2
+uploads don't, see "Uploads" below). `extension` is the extension's build;
 `api`, `min_host_api` and `install` are the version facts of "Versions" below.
 
 **`turn.end`** `{keep_cancel?: false}` → `{detached: [tab]}`. A barrier: waits for the session's queued and
@@ -380,9 +381,11 @@ start).
 
 ### Files, dialogs, downloads
 
-**`files.set`** `{tab, ref, paths}` or `{tab, chooser, paths}` → `{files: [names], observation}`. Every path
-must resolve inside `upload_dirs`. `chooser` is the id from a `filechooser.opened` event; a chooser that was
-already answered or whose document is gone is `stale_ref`.
+**`files.set`** `{tab, ref, paths, via?}` or `{tab, chooser, paths, via?}` → `{files: [names], observation}`. Every
+path must resolve inside `upload_dirs` and be a plain file. `chooser` is the id from a `filechooser.opened` event; a
+chooser that was already answered or whose document is gone is `stale_ref`. `via` is `"bytes"` to make abu send the
+files' contents even where the browser could read them itself (for tests; `"path"`, or leaving it out, lets the
+extension decide). "Uploads" below says how the files get to the page.
 
 **`dialog.answer`** `{tab, dialog, accept, text?}` → `{dialog?, observation}`. `dialog` is the id from the
 action's result, a `dialog_open` error or `dialog.opened`; `text` is a prompt's answer. A late answer to a
@@ -421,13 +424,40 @@ delivers the event to that session's connections; an event without `session` is 
 if it is a `download.*` event, and dropped otherwise. Methods only on this hop (a client sending one gets
 `unknown_method`):
 
-- `identity.probe {nonce}` → `{version, email}`: writes the nonce to `chrome.storage.local`.
+- `identity.probe {nonce}` → `{version, email, api}`: writes the nonce to `chrome.storage.local`.
 - `policy.set {allow, block, upload_dirs, idle_detach, cursor, about}` → `{}`: sent after identity, before any client
   request is forwarded. `about` is `{abu, build, api, min_ext_api, browser, profile}`: the abu version, the
   extension build it ships, its API numbers ("Versions" below), and the browser and profile names. Only the popup
   reads it.
 - `ping` → `{}`: the host's 20 s heartbeat, which keeps the service worker from going idle. Doesn't count as
   page work.
+
+### Uploads
+
+The browser reads a local file for `DOM.setFileInputFiles` only when the extension's "Allow access to file URLs" switch
+is on, and a Web Store install has no such switch. So since API 2 the files can also travel through abu: the host
+opens them, the extension asks for their contents in pieces and builds the `File`s in the page. The extension picks
+the way: the browser's own, when `isAllowedFileSchemeAccess()` (no size limit, and the page gets the browser's own
+trusted events), else this one, or this one whenever `files.set` says `via: "bytes"`.
+
+1. The client's `files.set` reaches the host, which opens each file first (no symlink to follow, a plain file,
+   inside `upload_dirs`, the profile's own checks), then checks that the open file is still the file at that path.
+2. If the extension's probe answered `api` 2 or more, the forwarded request carries `upload: {files: [{name, size,
+   type, modified}], limit, max_files, chunk, token?}` next to `paths`. `token` (16 hex characters) is there only
+   when the files fit: at most 16 files and 32 MiB together. The host keeps them open for that token, at most 8
+   uploads at once (`busy` beyond that).
+3. In the page the extension checks that the target is an enabled `input[type=file]` (taking several files only if
+   it says `multiple`, and not a folder picker), then asks `upload.read {token, file, offset}` for each file; the
+   host answers `{data, eof}` with up to 256 KiB per piece, base64 (the extension's messages to the host may be
+   64 MiB, the host's to the extension only 1 MiB). Before the input is touched the page, frame and loader are
+   checked again; then `input.files` is set and `input` and `change` are dispatched.
+4. The host drops the files when the extension answers, when the client leaves, or after 60 s without a read.
+   A file whose size or date changed while it was read fails the upload (`upload_denied`).
+
+Limits of this way: the events are made by a script (`isTrusted` is false), so a site that insists on trusted events
+doesn't accept them; directory pickers and files over 32 MiB or more than 16 files need the browser's file access.
+A host that is too old to send `upload` makes the extension refuse with "this abu can't send a file's contents";
+an extension that is too old ignores `upload` and fails as before ("uploads need Allow access to file URLs").
 
 ## Versions
 
@@ -436,9 +466,9 @@ Store on the store's schedule. So each says which versions it works with, and th
 
 - **API.** An integer for the messages between extension and host (this section and "Host ↔ extension"). It rises
   when they change. The extension has `API` and `MIN_HOST_API` (the oldest abu API it works with); abu has `API`
-  and `MIN_EXTENSION_API` (the oldest extension API it works with). A missing number counts as 0. Today `API` is 1
-  and both minimums are 0, so every combination that works now stays valid until a change breaks one: then the
-  minimum rises with it.
+  and `MIN_EXTENSION_API` (the oldest extension API it works with). A missing number counts as 0. Today `API` is 2
+  (2: uploads without the browser's file access) and both minimums are 0: an older partner still works, only
+  without what API 2 added.
 - **Build.** An unpacked extension (`install: "development"`, or an install type that isn't `normal` or `admin`)
   must also be the exact build this abu ships (its sources' hash, `version_name` in the manifest): it runs whatever
   files it was loaded from, so that is how a new abu knows it needs a reload. An extension installed from the
