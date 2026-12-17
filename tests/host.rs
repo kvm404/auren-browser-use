@@ -764,7 +764,8 @@ fn files_the_extension_can_not_take_in_pieces_go_by_path_only() {
     let file = upload_folder(&sb, "a.txt", b"hello");
     let (mut ext, _) = Ext::start_with(&sb, EXTENSION_ID, None);
     let mut c = Client::open(&sb, "s1");
-    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file]}}));
+    // a client can't make up the plan: whatever it sends as `upload` is dropped
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": [file], "upload": {"token": "made-up"}}}));
     let req = ext.recv();
     assert!(req["params"].get("upload").is_none(), "{req}");
     ext.reply(&req, json!({"files": ["a.txt"]}));
@@ -798,6 +799,18 @@ fn a_client_that_leaves_ends_its_uploads() {
     std::thread::sleep(Duration::from_millis(300));
     ext.send(&json!({"id": 1, "method": "upload.read", "params": {"token": token, "file": 0, "offset": 0}}));
     assert_eq!(code(&ext.recv()), "upload_denied");
+}
+
+#[test]
+fn a_files_set_names_a_bounded_number_of_files() {
+    let sb = Sandbox::new();
+    let file = upload_folder(&sb, "a.txt", b"hello");
+    let (_ext, _) = Ext::start_with(&sb, EXTENSION_ID, Some(2));
+    let mut c = Client::open(&sb, "s1");
+    c.send(&json!({"id": "u", "method": "files.set", "params": {"tab": 1, "ref": "e1", "paths": vec![file; 257]}}));
+    let r = c.next_line().unwrap();
+    assert_eq!(code(&r), "upload_denied", "{r}");
+    assert!(r["error"]["message"].as_str().unwrap().contains("at most 256"), "{r}");
 }
 
 fn base64_decode(s: &str) -> Vec<u8> {

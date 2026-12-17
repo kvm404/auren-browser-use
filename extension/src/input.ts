@@ -869,6 +869,7 @@ export async function setFiles(tab: number, session: string, p: P) {
       if (plan) {
         // Nothing is sent before every piece has arrived: then the page must still be the one the input was in.
         const recheck = async () => {
+          if (c) chooser(String(p.chooser), tab); // a newer chooser in the tab ends this one
           const again = await el.gate(tab, session, t);
           const f = again.get(target!.frameId);
           if (!f || f.loaderId !== target!.loaderId || !el.frameAllowed(f, again)) fail("stale_ref", "the page changed while the file was being sent");

@@ -29,17 +29,26 @@ pub struct Opened {
     pub path: String,
     file: fs::File,
     size: u64,
-    /// Size and modification time when it was opened: if they differ at the end, the file changed under us.
-    stamp: (u64, i64, i64),
+    /// What the file looked like when it was opened: if that differs at the end, it changed under us.
+    stamp: Stamp,
 }
 
-fn stamp(m: &fs::Metadata) -> (u64, i64, i64) {
-    (m.len(), m.mtime(), m.mtime_nsec())
+/// Size, modification time and status-change time. The last one moves with every write and can't be set back, so
+/// a rewrite that keeps the size and restores the modification time still shows.
+#[derive(Clone, Copy, PartialEq)]
+struct Stamp {
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+fn stamp(m: &fs::Metadata) -> Stamp {
+    Stamp { len: m.len(), mtime: (m.mtime(), m.mtime_nsec()), ctime: (m.ctime(), m.ctime_nsec()) }
 }
 
 impl Opened {
-    /// Opens `real` (already resolved) without following a link or waiting on a pipe, and shows that it is a
-    /// regular file and still the one at that path.
+    /// Opens `real` (already resolved, and inside the folders allowed) without following a link or waiting on a
+    /// pipe, and shows that it is a regular file.
     pub fn open(real: &Path) -> Result<Opened, String> {
         let file = fs::OpenOptions::new()
             .read(true)
@@ -53,6 +62,19 @@ impl Opened {
         Ok(Opened { path: real.to_string_lossy().into_owned(), file, size: m.len(), stamp: stamp(&m) })
     }
 
+    /// Where the file held really is: a folder above `real` swapped for a link between resolving and opening
+    /// shows here. None where the system can't say.
+    #[cfg(target_os = "linux")]
+    pub fn real_path(&self) -> Option<std::path::PathBuf> {
+        use std::os::fd::AsRawFd;
+        fs::read_link(format!("/proc/self/fd/{}", self.file.as_raw_fd())).ok()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn real_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Whether `real` still names the file this holds: call it after the path checks, so they were about this file.
     pub fn is_at(&self, real: &Path) -> bool {
         let (Ok(here), Ok(there)) = (self.file.metadata(), fs::metadata(real)) else { return false };
@@ -64,7 +86,7 @@ impl Opened {
     }
 
     fn modified_ms(&self) -> i64 {
-        self.stamp.1 * 1000 + self.stamp.2 / 1_000_000
+        self.stamp.mtime.0 * 1000 + self.stamp.mtime.1 / 1_000_000
     }
 }
 
@@ -133,6 +155,9 @@ impl Stages {
         };
         let (file, size, first) = {
             let mut m = self.0.lock().unwrap();
+            if m.get(token).is_some_and(|s| s.touched.elapsed() >= IDLE) {
+                m.remove(token); // idle too long: the sweep may not have run yet
+            }
             let Some(s) = m.get_mut(token) else {
                 return Err(("upload_denied", "that upload is over (cancelled, answered or timed out)".into()));
             };
@@ -276,6 +301,38 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_that_keeps_the_size_and_restores_the_date_still_shows() {
+        let d = tmp("restored");
+        fs::write(d.join("f"), b"hello").unwrap();
+        let before = fs::metadata(d.join("f")).unwrap().modified().unwrap();
+        let (s, t) = staged(vec![Opened::open(&d.join("f")).unwrap()]);
+        std::thread::sleep(Duration::from_millis(20));
+        let f = fs::OpenOptions::new().write(true).open(d.join("f")).unwrap();
+        f.write_all_at(b"HELLO", 0).unwrap();
+        f.set_modified(before).unwrap();
+        assert_eq!(read(&s, &t, 0, 0).unwrap_err().0, "upload_denied", "the status-change time moved");
+    }
+
+    #[test]
+    fn what_was_opened_says_where_it_really_is() {
+        let d = tmp("where");
+        fs::create_dir(d.join("sub")).unwrap();
+        fs::write(d.join("sub/f"), b"x").unwrap();
+        let real = fs::canonicalize(d.join("sub/f")).unwrap();
+        assert_eq!(Opened::open(&real).unwrap().real_path().as_deref(), Some(real.as_path()));
+        // a folder above swapped for a link after the name was resolved: the open lands elsewhere, and says so
+        let elsewhere = tmp("elsewhere");
+        fs::write(elsewhere.join("f"), b"secret").unwrap();
+        let o = Opened::open(&real).unwrap();
+        fs::rename(d.join("sub"), d.join("gone")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, d.join("sub")).unwrap();
+        let swapped = Opened::open(&real).unwrap();
+        assert_eq!(o.real_path().as_deref(), Some(fs::canonicalize(d.join("gone/f")).unwrap().as_path()));
+        assert_eq!(swapped.real_path().as_deref(), Some(fs::canonicalize(elsewhere.join("f")).unwrap().as_path()));
+        assert_ne!(swapped.real_path().as_deref(), Some(real.as_path()));
+    }
+
+    #[test]
     fn a_stage_ends_with_its_request_its_client_or_its_idleness() {
         let d = tmp("ends");
         fs::write(d.join("f"), b"x").unwrap();
@@ -290,6 +347,11 @@ mod tests {
         s.0.lock().unwrap().get_mut("c").unwrap().touched = Instant::now() - IDLE - Duration::from_secs(1);
         s.sweep();
         assert_eq!(read(&s, "c", 0, 0).unwrap_err().0, "upload_denied");
+        // idle too long and not swept yet: reading doesn't bring it back
+        assert!(s.add(1, "late", vec![open()]));
+        s.0.lock().unwrap().get_mut("late").unwrap().touched = Instant::now() - IDLE - Duration::from_secs(1);
+        assert_eq!(read(&s, "late", 0, 0).unwrap_err().0, "upload_denied");
+        assert_eq!(read(&s, "late", 0, 0).unwrap_err().0, "upload_denied");
         for i in 0..MAX_STAGED {
             assert!(s.add(1, &format!("t{i}"), vec![open()]));
         }

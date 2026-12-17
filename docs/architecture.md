@@ -300,8 +300,9 @@ frame). An about:blank or about:srcdoc document is judged by the origin it inher
   returns only the check).
 - **Uploads** only from folders in `config.toml` `upload_dirs` (default `~/Downloads`; the setup screen and
   `abu setup uploads` switch between off, Downloads and full access), after resolving symlinks. The host
-  rereads the file on each upload, so a change applies without restarting the browser. The host is the one that
-  reads the file and hands its bytes to the extension; the extension never gets a path to open.
+  rereads the file on each upload, so a change applies without restarting the browser. Where the browser has no file
+  access the host reads the file and hands its bytes to the extension, which has no path to open; where it has,
+  the browser reads the checked path itself (no size limit).
 - **Narrow agent surface.** `page.eval`, raw calls and `strategy: "script"` exist for trusted code (Auren's
   own checks); `abu mcp` doesn't offer them, nor cookies or storage. It does offer coordinate clicks, hovers,
   wheels and drops (unless config.toml says `mcp_coordinates = false`), only in frames the site lists allow,

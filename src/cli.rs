@@ -689,7 +689,6 @@ fn doctor_json(scan: &setup::Scan) -> Value {
                     "connected": p.connected,
                     "twin": p.twin,
                     "file_access": p.file_access,
-                    "uploads_work": p.uploads_work(),
                     "older_build": p.fit == setup::Fit::UpdateExtension,
                     "abu_older": p.fit == setup::Fit::UpdateAbu,
                 })).collect::<Vec<_>>(),

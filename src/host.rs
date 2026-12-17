@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 const MAX_CLIENTS: usize = 16;
 const MAX_IN_FLIGHT: usize = 32;
+/// Files named in one `files.set`: each is held open while it is checked.
+const MAX_PATHS: usize = 256;
 const CLIENT_QUEUE: usize = 256;
 /// Bytes waiting to be written to one client before it counts as too slow and is disconnected.
 const CLIENT_BYTES: usize = 64 * 1024 * 1024;
@@ -316,6 +318,7 @@ impl Host {
         }
         let mut opened = vec![];
         if method == "files.set" {
+            params.as_object_mut().map(|o| o.remove("upload")); // the host alone says what the extension may read
             // Read now, not at startup: a change in `abu` setup applies without restarting the browser.
             let dirs = config::load().map(|c| c.upload_dirs);
             match dirs.and_then(|d| upload_paths(&d, &params)) {
@@ -386,6 +389,9 @@ fn upload_paths(dirs: &[String], params: &Value) -> Result<Vec<Opened>, String> 
     if dirs.is_empty() {
         return Err("uploads are off: turn them on in `abu` setup (Uploads), or with `abu setup uploads downloads`".into());
     }
+    if paths.len() > MAX_PATHS {
+        return Err(format!("at most {MAX_PATHS} files in one upload"));
+    }
     paths
         .iter()
         .map(|p| {
@@ -394,14 +400,17 @@ fn upload_paths(dirs: &[String], params: &Value) -> Result<Vec<Opened>, String> 
                 return Err("upload paths must be absolute".into());
             }
             let real = fs::canonicalize(p).map_err(|_| "a file to upload doesn't exist".to_owned())?;
-            let file = Opened::open(&real)?;
-            if !dirs.iter().any(|d| real.starts_with(d)) {
+            let inside = |at: &Path| dirs.iter().any(|d| at.starts_with(d));
+            if !inside(&real) {
                 return Err("a file to upload isn't inside the folders in upload_dirs".into());
             }
-            identity::secure_path(&real, false).map_err(|e| format!("not uploading: another user could swap the file or a folder above it ({e})"))?;
-            if !file.is_at(&real) {
+            let file = Opened::open(&real)?;
+            // What was opened, not what was named: a folder above swapped for a link since the name was resolved
+            // would have the open land elsewhere.
+            if file.real_path().is_some_and(|at| at != real || !inside(&at)) || !file.is_at(&real) {
                 return Err("a file to upload was replaced while it was checked".into());
             }
+            identity::secure_path(&real, false).map_err(|e| format!("not uploading: another user could swap the file or a folder above it ({e})"))?;
             Ok(file)
         })
         .collect()
