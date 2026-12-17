@@ -53,7 +53,7 @@ HOW IT WORKS
 YOU STAY IN CONTROL
 - An agent can only use tabs it opened or that you handed to it, and it never closes a tab you opened.
 - A block list and an optional allow list of sites: abu refuses to read or act on a blocked site, in any tab or frame.
-- File uploads only from folders you name.
+- File uploads only from folders you name: abu reads the file there when an agent asks and hands it to the page.
 - The browser's own "started debugging this browser" bar is shown while an agent is attached, with its Cancel button. abu lets go when the agent's turn ends or after 30 idle seconds.
 - abu's snapshot, inspect and typing tools never give an agent a password field's value (it shows as [password]).
 
@@ -104,6 +104,6 @@ unrelated purposes; no use for creditworthiness). They match PRIVACY.md.
 The dashboard's "Test instructions" box holds 500 characters; this is the whole of it.
 
 ```
-Needs the free local program abu (Linux): github.com/kvm404/auren-browser-use. Then: abu setup <browser>
-Test: abu open https://the-internet.herokuapp.com/upload, abu snapshot <tab> -i, abu click <tab> <ref>
+Needs the free local program abu 0.1.3+ (Linux): github.com/kvm404/auren-browser-use. Then: abu setup <browser>
+Test: abu open https://the-internet.herokuapp.com/upload, abu snapshot <tab> -i; put any file in ~/Downloads, then abu upload <tab> <ref of "Choose File"> ~/Downloads/<file>
 ```

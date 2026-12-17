@@ -39,7 +39,7 @@ abu setup brave        # or chrome, chromium, helium, vivaldi, edge; with no nam
 This lets the browser start abu and opens a short guide in the browser. Only *you* can add an extension, so do this
 once per browser profile: open [abu in the Chrome Web Store](https://chromewebstore.google.com/detail/bmmgmgfkcpleokihmkckkpmfkipageam),
 click **Add to Chrome** (your browser may put its own name there), then **Add extension**. The store keeps it up to
-date. Uploading files from disk doesn't work in the store copy yet; see "If something is off".
+date.
 
 <details>
 <summary>No Web Store in your browser, or working on abu itself?</summary>
@@ -108,8 +108,10 @@ in [docs/releases.md](docs/releases.md).
 
 - **The extension's popup says "abu isn't set up for this browser":** run `abu setup`.
 - **Uploads don't work:** they need a folder that uploads may come from (`abu setup uploads downloads`, which is the
-  default, or `off`, or `full`). The store copy can't read files from disk yet; in the unpacked copy, also turn on
-  **Allow access to file URLs** on its details page.
+  default, or `off`, or `full`). If that is right, the extension is probably older than abu: the browser updates a
+  store copy by itself, and an unpacked copy needs **Reload**. Without the browser's own file access (a store copy
+  never has it), an upload carries at most 16 files and 32 MiB together; with **Allow access to file URLs** on, in
+  an unpacked copy, there is no such limit.
 - **`abu doctor` shows a profile as "Loaded, not connected":** click **Reload** on the extension in `chrome://extensions`.
 
 ## How it fits together

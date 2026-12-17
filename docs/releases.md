@@ -48,10 +48,13 @@ last, so bump it for every release even when the extension's code did not change
   tagging: the new abu may tell people to use something the old store copy doesn't offer yet. Build the store zip
   from the merged commit the way the workflow does (the manifest without its `key`). Ask only for what the code
   uses: the store rejected 0.1.2 for `activeTab`, added only to make the browser show a switch.
+- **Host first.** When a change needs both sides (uploads, API 2), release abu first and submit the extension
+  after: a new abu works with the old store copy (it only can't upload yet, and says so), while a new extension
+  with an old abu refuses ("update abu"). That also lets the reviewer run it against the real release.
 - **A release without a store submission.** 0.1.2 changed only abu (and the unpacked extension's manifest); the store
   keeps 0.1.1, which works with it (a store install needs only a matching API).
-- **Deferred publishing.** When the extension and abu must move together, submit the store zip with *Defer
-  publishing*, and after approval release the matching abu (tag, GitHub, AUR) before pressing Publish.
+- **Deferred publishing.** When the extension must not reach people before something else is ready, submit the
+  store zip with *Defer publishing* and press Publish when it is.
 - **Chrome Web Store.** Upload `auren-browser-use-extension-vX.Y.Z.zip` in the developer dashboard
   (docs/store-listing.md). The store's ID for the listing is `bmmgmgfkcpleokihmkckkpmfkipageam`; abu accepts it
   next to the pinned ID of unpacked installs (`src/identity.rs`). Submit a version only after an abu release that

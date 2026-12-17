@@ -300,7 +300,8 @@ frame). An about:blank or about:srcdoc document is judged by the origin it inher
   returns only the check).
 - **Uploads** only from folders in `config.toml` `upload_dirs` (default `~/Downloads`; the setup screen and
   `abu setup uploads` switch between off, Downloads and full access), after resolving symlinks. The host
-  rereads the file on each upload, so a change applies without restarting the browser.
+  rereads the file on each upload, so a change applies without restarting the browser. The host is the one that
+  reads the file and hands its bytes to the extension; the extension never gets a path to open.
 - **Narrow agent surface.** `page.eval`, raw calls and `strategy: "script"` exist for trusted code (Auren's
   own checks); `abu mcp` doesn't offer them, nor cookies or storage. It does offer coordinate clicks, hovers,
   wheels and drops (unless config.toml says `mcp_coordinates = false`), only in frames the site lists allow,
@@ -328,8 +329,14 @@ Screenshots are of the viewport, at most 4,096 px on the long side.
 ## File uploads
 
 `DOM.setFileInputFiles` with local paths is refused ("Not allowed") unless the user turns on **Allow access to
-file URLs** for the extension (docs/research/chromium-platform.md §4). Setup asks for it, the extension reports
-`chrome.extension.isAllowedFileSchemeAccess()` in its status, and the doctor screen says when it's off.
+file URLs** for the extension (docs/research/chromium-platform.md §4), and a Web Store install has no such switch:
+the browser shows it only for unpacked extensions and ones with file-matching permissions, which the store won't
+approve just for that. So the host reads the file (it was named by the client, inside `upload_dirs`) and the
+extension builds it in the page from pieces (docs/protocol.md, "Uploads"): `host.rs` opens the files first and
+registers them (`uploads.rs`), the extension asks for pieces over its own native connection (`link.ts`) and
+`upload.ts` assembles them in the page. With the switch on the extension keeps using the browser's own reading
+(no size limit, trusted events). Measured through the real extension and host, 1 to 32 MiB takes 0.4 to 3.3 s,
+which is why the cap is 32 MiB. Setup no longer asks for the switch.
 
 ## Setup
 
@@ -338,8 +345,7 @@ file URLs** for the extension (docs/research/chromium-platform.md §4). Setup as
 2. writes the native messaging manifest into each chosen browser's `NativeMessagingHosts` folder, pointing at
    this binary, with both extension IDs in `allowed_origins` (the pinned unpacked one and the Web Store's);
 3. unpacks the extension (embedded in the binary) to `$XDG_DATA_HOME/abu/extension/` and walks the user
-   through Load unpacked (Developer mode) and "Allow access to file URLs" in that browser; the manifest's `key`
-   pins the extension ID;
+   through Load unpacked (Developer mode) in that browser; the manifest's `key` pins the extension ID;
 4. shows live status: connected profiles, and for each browser what's missing and how to fix it.
 
 ## macOS
