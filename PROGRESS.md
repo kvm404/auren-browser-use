@@ -403,9 +403,15 @@ Test: `test_close_of_a_page_asking_to_confirm_leaving` (on the old extension `ta
 ### Store installs (0.1.2)
 Found switching a real profile to the store copy: no "Allow access to file URLs" switch (a store install gets it only
 with `activeTab` or a file host permission), so no uploads; a removed unpacked copy leaves an empty entry in the
-browser's preferences, which counted as installed (a false twin); and setup still said Load unpacked. All fixed, the
-store first now. The switch was checked on a packed (not unpacked) install in headless Chromium 159: absent without
-`activeTab`, present and working with it.
+browser's preferences, which counted as installed (a false twin); and setup still said Load unpacked. The last two
+are fixed, the store first now. The switch was checked on a packed (not unpacked) install in headless Chromium 159:
+absent without `activeTab`, present and working with it.
+
+The store rejected a 0.1.2 build for `activeTab` ("Use of Permissions": requested, not used), so the permission is
+gone, and so is any other permission whose only purpose would be the switch (an optional or required `file:///*`
+host permission counts the same way; checked in Chromium's source). 0.1.2 therefore ships as abu only: setup and
+doctor stop asking for a switch that a store install doesn't have, and say that uploads from disk need the unpacked
+copy for now. Uploads without the switch (the host sends the file's bytes through the extension) are next, as 0.1.3.
 
 ## Next step
 

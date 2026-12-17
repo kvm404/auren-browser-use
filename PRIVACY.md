@@ -20,10 +20,10 @@ that access only when a local agent asks for it, and only in tabs that agent wor
 
 | What | Used for |
 |---|---|
-| The text, structure and screenshots of a page the agent works in | Letting the agent read the page and decide what to do. Values of password fields are never returned. |
+| The text, structure and screenshots of a page the agent works in | Letting the agent read the page and decide what to do. abu's tools never return the value of a password field. |
 | The address and title of your open tabs | Letting the agent find, reopen or claim the page it needs. This includes tabs the agent didn't open. |
 | Mouse and keyboard input the agent sends, and the page's reaction to it | Clicking and typing for the agent, and checking that the input reached the right element. |
-| Downloads that start while an agent is working | Telling the agent that its click produced a file (name, path, size). Downloads you start yourself are ignored. |
+| Downloads that start while an agent is working in a tab | Telling the agent that a download produced a file (name, path, size). A download that starts while no agent works in any tab is ignored. |
 | The email address of the profile signed in to your browser | Telling your browser profiles apart when several are open (for example Work and Personal). |
 
 A page can contain anything: messages, banking pages, documents. The extension does not filter by topic. You decide

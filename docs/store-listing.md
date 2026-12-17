@@ -55,7 +55,7 @@ YOU STAY IN CONTROL
 - A block list and an optional allow list of sites: abu refuses to read or act on a blocked site, in any tab or frame.
 - File uploads only from folders you name.
 - The browser's own "started debugging this browser" bar is shown while an agent is attached, with its Cancel button. abu lets go when the agent's turn ends or after 30 idle seconds.
-- Password field values are never given to an agent.
+- Password field values are never given to an agent by abu's tools (a page's password field shows as [password]).
 
 PRIVACY
 No accounts, no analytics, no tracking, no remote code. The developer receives no data. Page content goes to the abu program on your computer and from there only to the agents you connect. What an agent does with it is governed by that agent's own privacy policy, so connect only agents you trust with the pages you point them at. Full policy: https://github.com/kvm404/auren-browser-use/blob/main/PRIVACY.md
@@ -76,13 +76,12 @@ No accounts, no analytics, no tracking, no remote code. The developer receives n
 | `nativeMessaging` | Connects to the local `abu` program, the only thing the extension talks to. |
 | `tabs` | Lists the open tabs (address and title) so an agent can find the page it needs, and opens, claims, activates and closes the tabs an agent works in. |
 | `webNavigation` | Tells when a page has finished loading or failed to load, so abu reports the page after it settled. |
-| `downloads` | Reports a file that an agent's own click started (name, path, size, state) so the agent can use it. Downloads the user starts are ignored. |
+| `downloads` | While an agent works in a tab, reports a download that starts (name, path, size, state) so the agent can use the file. A download that starts while no agent works in any tab is ignored. |
 | `alarms` | A 30-second alarm that reconnects the extension to the local abu program after the browser suspends the extension's service worker. |
 | `storage` | Session storage: which tab belongs to which agent session, and element reference counters, so they survive a service-worker restart. Local storage: one random value that tells which browser profile a connection comes from. No page content is stored. |
 | `tabGroups` | Puts the tabs an agent opened in a named, coloured tab group so the user can see which ones they are. |
 | `identity` and `identity.email` | Reads the signed-in profile's email address so abu can tell several browser profiles apart (for example Work and Personal). It stays on the computer and is shown by abu's own status commands. |
 | `favicon` | Shows site icons in the extension's popup list of tabs an agent is using. |
-| `activeTab` | Makes the browser offer this extension's "Allow access to file URLs" switch. The switch is off by default; when the user turns it on, an agent can attach a file from the folders the user allowed to a page's file input. The extension does not use activeTab to reach pages: it works in a page only through the debugger, in tabs an agent holds. |
 
 **Host permissions:** none. **Remote code:** no.
 
@@ -94,7 +93,7 @@ No accounts, no analytics, no tracking, no remote code. The developer receives n
 | Web history | yes | Addresses and titles of open tabs, passed to the local abu program. |
 | User activity | yes | The mouse and keyboard input an agent sends, and the page's reaction to it. |
 | Personally identifiable information | yes | The profile's email address. |
-| Authentication information | no | Password field values are never returned. |
+| Authentication information | no | abu's tools never return password field values. |
 | Location, health, financial, personal communications | no, by the extension itself | It does not look for them, but a page an agent works in can contain them; the policy says so. |
 
 Then tick all three certifications (no selling or transfer to third parties outside approved uses; no use for
@@ -107,5 +106,4 @@ The dashboard's "Test instructions" box holds 500 characters; this is the whole 
 ```
 Needs the free local program abu (Linux): github.com/kvm404/auren-browser-use. Then: abu setup <browser>
 Test: abu open https://the-internet.herokuapp.com/upload, abu snapshot <tab> -i, abu click <tab> <ref>
-Upload (why activeTab): turn on "Allow access to file URLs" on the extension's details page, run abu setup uploads downloads, then abu upload <tab> <ref> ~/Downloads/any-file. With it off the upload is refused.
 ```

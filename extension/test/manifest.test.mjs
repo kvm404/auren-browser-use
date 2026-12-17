@@ -4,8 +4,11 @@ import { test } from "node:test";
 
 const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url)));
 
-// Unpacked extensions always get "Allow access to file URLs". A store install gets the switch only if the
-// manifest asks for file access in a way the browser counts, and activeTab is one: without it, no uploads.
-test("a store install is offered file access", () => {
-  assert.ok(manifest.permissions.includes("activeTab"));
+// The Web Store rejected a build for asking for activeTab only to make the browser show the "Allow access to
+// file URLs" switch (policy: nothing requested that the code doesn't use). Nothing here may be there for that.
+test("the manifest asks for no permission that is only there for file access", () => {
+  assert.ok(!manifest.permissions.includes("activeTab"));
+  assert.equal(manifest.host_permissions, undefined);
+  assert.equal(manifest.optional_host_permissions, undefined);
+  assert.equal(manifest.content_scripts, undefined);
 });

@@ -87,6 +87,18 @@ pub struct ProfileState {
 }
 
 impl ProfileState {
+    /// Connected with "Allow access to file URLs" off, in a copy that has the switch. The store copy has none
+    /// (the browser shows it only to unpacked extensions and to ones with file-matching permissions, which the
+    /// store would not approve just for that), so there is nothing to turn on there.
+    pub fn file_switch_off(&self) -> bool {
+        self.connected && self.file_access == Some(false) && self.ext != Ext::Store
+    }
+
+    /// Connected store copy: uploads that read a file from disk can't work in it, and no switch can change that.
+    pub fn store_cant_read_files(&self) -> bool {
+        self.connected && self.file_access == Some(false) && self.ext == Ext::Store
+    }
+
     pub fn label(&self) -> &'static str {
         match (self.connected, self.ext) {
             (true, _) => "Connected",
@@ -720,7 +732,7 @@ impl BrowserState {
         if let Some(i) = find(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             return Next::Reload(i);
         }
-        if let Some(i) = find(&|p| p.connected && p.file_access == Some(false)) {
+        if let Some(i) = find(&|p| p.file_switch_off()) {
             return Next::FileAccess(i);
         }
         if self.connected() == 0 {
@@ -880,11 +892,18 @@ impl BrowserState {
         if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateAbu) {
             add(Level::Action, format!("abu older than the extension in {}", which(n, p)), ABU_REMEDY.into());
         }
-        if let Some((n, p)) = pick(&|p| p.connected && p.file_access == Some(false)) {
+        if let Some((n, p)) = pick(&|p| p.file_switch_off()) {
             add(
                 Level::Action,
                 format!("Connected, but file access is off in {}", which(n, p)),
                 "Turn on Allow access to file URLs for Auren Browser Use in chrome://extensions, needed for uploads.".into(),
+            );
+        }
+        if let Some((n, p)) = pick(&|p| p.store_cant_read_files()) {
+            add(
+                Level::Info,
+                format!("Uploads from disk don't work in {} yet", which(n, p)),
+                "The store copy has no Allow access to file URLs switch. To upload now, remove it there and load the unpacked copy from abu's folder (abu setup).".into(),
             );
         }
         out.sort_by_key(|p| p.level);
@@ -1382,7 +1401,13 @@ mod tests {
         // connected through the store's extension: its build differs from this abu's and that is fine; file access is next, with its own ID
         let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal"));
         assert_eq!((b.profiles[0].connected, b.profiles[0].fit, b.profiles[0].self_updating), (true, Fit::Fine, true));
-        assert_eq!(b.next(None), Next::FileAccess(0));
+        // the store copy has no file access switch, so that is no step for the user: it is only said, as information
+        assert_eq!(b.next(None), Next::Done);
+        let found = b.problems(&ext);
+        assert!(!found.iter().any(|p| p.level == Level::Action && p.text.contains("file access")), "{found:?}");
+        let said = found.iter().find(|p| p.text.starts_with("Uploads from disk don't work in Personal")).expect("said");
+        assert_eq!(said.level, Level::Info);
+        // the unpacked copy has the switch: asking for it is right there
         assert_eq!(b.guide_page(Some(0), Guide::FileAccess), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
         assert_eq!(b.guide_page(Some(1), Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
         assert_eq!(b.guide_page(None, Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
