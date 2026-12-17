@@ -55,7 +55,7 @@ YOU STAY IN CONTROL
 - A block list and an optional allow list of sites: abu refuses to read or act on a blocked site, in any tab or frame.
 - File uploads only from folders you name.
 - The browser's own "started debugging this browser" bar is shown while an agent is attached, with its Cancel button. abu lets go when the agent's turn ends or after 30 idle seconds.
-- Password field values are never given to an agent by abu's tools (a page's password field shows as [password]).
+- abu's snapshot, inspect and typing tools never give an agent a password field's value (it shows as [password]).
 
 PRIVACY
 No accounts, no analytics, no tracking, no remote code. The developer receives no data. Page content goes to the abu program on your computer and from there only to the agents you connect. What an agent does with it is governed by that agent's own privacy policy, so connect only agents you trust with the pages you point them at. Full policy: https://github.com/kvm404/auren-browser-use/blob/main/PRIVACY.md
@@ -76,7 +76,7 @@ No accounts, no analytics, no tracking, no remote code. The developer receives n
 | `nativeMessaging` | Connects to the local `abu` program, the only thing the extension talks to. |
 | `tabs` | Lists the open tabs (address and title) so an agent can find the page it needs, and opens, claims, activates and closes the tabs an agent works in. |
 | `webNavigation` | Tells when a page has finished loading or failed to load, so abu reports the page after it settled. |
-| `downloads` | While an agent works in a tab, reports a download that starts (name, path, size, state) so the agent can use the file. A download that starts while no agent works in any tab is ignored. |
+| `downloads` | While an agent holds a tab, reports a download that starts (name, path, size, state) so the agent can use the file. A download that starts while no agent holds any tab is ignored; while one does, the extension can't tell the agent's click from the user's. |
 | `alarms` | A 30-second alarm that reconnects the extension to the local abu program after the browser suspends the extension's service worker. |
 | `storage` | Session storage: which tab belongs to which agent session, and element reference counters, so they survive a service-worker restart. Local storage: one random value that tells which browser profile a connection comes from. No page content is stored. |
 | `tabGroups` | Puts the tabs an agent opened in a named, coloured tab group so the user can see which ones they are. |
@@ -93,7 +93,7 @@ No accounts, no analytics, no tracking, no remote code. The developer receives n
 | Web history | yes | Addresses and titles of open tabs, passed to the local abu program. |
 | User activity | yes | The mouse and keyboard input an agent sends, and the page's reaction to it. |
 | Personally identifiable information | yes | The profile's email address. |
-| Authentication information | no | abu's tools never return password field values. |
+| Authentication information | your call | abu's own tools never return password field values, but a program that uses the local socket can run script in a tab it holds (`page.eval`; the MCP server doesn't offer it), which reads what the page can. The extension doesn't look for credentials. |
 | Location, health, financial, personal communications | no, by the extension itself | It does not look for them, but a page an agent works in can contain them; the policy says so. |
 
 Then tick all three certifications (no selling or transfer to third parties outside approved uses; no use for

@@ -20,11 +20,14 @@ that access only when a local agent asks for it, and only in tabs that agent wor
 
 | What | Used for |
 |---|---|
-| The text, structure and screenshots of a page the agent works in | Letting the agent read the page and decide what to do. abu's tools never return the value of a password field. |
+| The text, structure and screenshots of a page the agent works in | Letting the agent read the page and decide what to do. abu's snapshot, inspect and typing tools never return the value of a password field. |
 | The address and title of your open tabs | Letting the agent find, reopen or claim the page it needs. This includes tabs the agent didn't open. |
 | Mouse and keyboard input the agent sends, and the page's reaction to it | Clicking and typing for the agent, and checking that the input reached the right element. |
-| Downloads that start while an agent is working in a tab | Telling the agent that a download produced a file (name, path, size). A download that starts while no agent works in any tab is ignored. |
+| Downloads that start while an agent holds a tab | Telling the agent that a download produced a file (name, path, size). A download that starts while no agent holds any tab is ignored; while one does, a download you start yourself can't be told apart and is reported too. |
 | The email address of the profile signed in to your browser | Telling your browser profiles apart when several are open (for example Work and Personal). |
+
+A program that uses abu's local socket directly (the MCP server that agents use doesn't offer this) can also run its
+own JavaScript in a tab it holds, which can read whatever the page can, a password field included.
 
 A page can contain anything: messages, banking pages, documents. The extension does not filter by topic. You decide
 which pages an agent may work on, and you can keep it away from sites with the block list (below).
@@ -59,7 +62,7 @@ What abu does give you:
 
 - **In the browser:** one random value in the extension's local storage, used to tell which browser profile a
   connection comes from. Session storage holds which tab belongs to which agent session, counters for element
-  references and the ids of downloads an agent started. It holds no page content, and Chrome clears it when
+  references and the ids of downloads that started while an agent held a tab. It holds no page content, and Chrome clears it when
   the browser closes.
 - **On your computer, by the `abu` program:** your settings file `~/.config/abu/config.toml` (written only by
   you or by `abu setup`), and a small status file in your runtime folder with the browser name, profile name,
