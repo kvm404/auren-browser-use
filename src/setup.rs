@@ -87,16 +87,18 @@ pub struct ProfileState {
 }
 
 impl ProfileState {
-    /// Connected with "Allow access to file URLs" off, in a copy that has the switch. The store copy has none
-    /// (the browser shows it only to unpacked extensions and to ones with file-matching permissions, which the
-    /// store would not approve just for that), so there is nothing to turn on there.
+    /// Connected with "Allow access to file URLs" off, in a copy that has the switch. A copy the browser updates
+    /// (the store's, or one a policy installed) has none: the browser shows it only to unpacked extensions and to
+    /// ones with file-matching permissions, which the store would not approve just for that. What is connected
+    /// says which it is (`self_updating`); the browser's preferences may still list another entry.
     pub fn file_switch_off(&self) -> bool {
-        self.connected && self.file_access == Some(false) && self.ext != Ext::Store
+        self.connected && self.file_access == Some(false) && !self.self_updating
     }
 
-    /// Connected store copy: uploads that read a file from disk can't work in it, and no switch can change that.
+    /// Connected to a copy the browser updates: uploads that read a file from disk can't work in it, and no
+    /// switch can change that.
     pub fn store_cant_read_files(&self) -> bool {
-        self.connected && self.file_access == Some(false) && self.ext == Ext::Store
+        self.connected && self.file_access == Some(false) && self.self_updating
     }
 
     pub fn label(&self) -> &'static str {
