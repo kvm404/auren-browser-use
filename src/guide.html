@@ -69,20 +69,10 @@
       <li>Click the reload arrow on <b>Auren Browser Use</b>.</li>
     </ol>
   </section>
-  <section data-step="files">
-    <h1>Let abu attach files</h1>
-    <p class="lede">Uploads need the extension to read the files you allowed.</p>
-    <ol>
-      <li>Open abu's details page.
-        <div class="copy"><code data-text="details"></code><button data-copy="details">Copy</button></div>
-        <p class="hint">Click the address bar (Ctrl+L), paste and press Enter. abu tried to copy it for you already.</p></li>
-      <li>Turn on <b>Allow access to file URLs</b>.</li>
-    </ol>
-  </section>
   <p class="done">abu connects within a few seconds, and <code>abu</code> in your terminal shows it. You can close this tab.</p>
 </main>
 <script>
-  const text = { page: "chrome://extensions", details: "chrome://extensions/?id={{ID}}", dir: {{DIR}} };
+  const text = { page: "chrome://extensions", dir: {{DIR}} };
   const step = location.hash.slice(1) || "load";
   for (const s of document.querySelectorAll("[data-step]")) s.hidden = s.dataset.step !== step;
   for (const c of document.querySelectorAll("[data-text]")) c.textContent = text[c.dataset.text];

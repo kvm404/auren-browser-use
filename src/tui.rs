@@ -4,7 +4,7 @@
 
 use crate::agents::{self, Agent, State};
 use crate::config::Uploads;
-use crate::setup::{self, BrowserState, Ext, Guide, Level, Manifest, Next, ProfileState, RegisterError, Scan};
+use crate::setup::{self, BrowserState, Ext, Guide, Level, Manifest, Next, RegisterError, Scan};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     DefaultTerminal, Frame,
@@ -240,7 +240,6 @@ impl App {
                     Next::Load(p) => (Some(p), Guide::Load, format!("add the extension in {}", profile(p))),
                     Next::TurnOn(p) => (Some(p), Guide::TurnOn, format!("switch on Auren Browser Use in {}", profile(p))),
                     Next::Reload(p) => (Some(p), Guide::Reload, format!("click Reload on Auren Browser Use in {}", profile(p))),
-                    Next::FileAccess(p) => (Some(p), Guide::FileAccess, format!("allow file access in {}", profile(p))),
                     _ => return Flow::Stay,
                 };
                 if let Err(e) = setup::unpack(&ext_dir) {
@@ -252,7 +251,7 @@ impl App {
                         if let Some(p) = at {
                             self.opened.insert(b.title(), p);
                         }
-                        let paste = if copied { format!(" {} is on your clipboard: paste it into the address bar.", b.guide_page(at, guide)) } else { String::new() };
+                        let paste = if copied { format!(" {} is on your clipboard: paste it into the address bar.", guide.page()) } else { String::new() };
                         self.say(Tone::Good, format!("Opened a setup page in {name}: {what}.{paste}"));
                     }
                     Err(e) => self.say(Tone::Bad, e),
@@ -456,7 +455,6 @@ fn row_status(scan: &Scan, r: Row) -> (String, Style) {
                 Next::Register | Next::Start | Next::Load(_) | Next::TurnOn(_) => ("Set up".into(), color(Color::Yellow)),
                 Next::Reload(_) => ("Update".into(), color(Color::Yellow)),
                 Next::RemoveCopy(_) => ("Two copies".into(), color(Color::Yellow)),
-                Next::FileAccess(_) => ("File access".into(), color(Color::Yellow)),
                 Next::Done if b.connected() > 0 => ("Connected".into(), color(Color::Green)),
                 Next::Done => ("Ready".into(), Style::new()),
             }
@@ -500,7 +498,6 @@ fn enter_label(scan: &Scan, r: Row, opened: &HashMap<String, usize>) -> Option<&
                 Next::Replace => Some("replace host entry"),
                 Next::Load(_) | Next::TurnOn(_) | Next::Start => Some("open setup page"),
                 Next::Reload(_) => Some("update and open"),
-                Next::FileAccess(_) => Some("open setup page"),
             }
         }
         Row::Agent(i) => match scan.agents[i].state {
@@ -750,10 +747,6 @@ fn browser_lines(scan: &Scan, b: &BrowserState, opened: &HashMap<String, usize>,
             format!("Next: update the extension in {}", pname(i)),
             vec!["It runs an older build than this abu. Enter updates the files, opens a setup page there and copies chrome://extensions: paste it, then click Reload on Auren Browser Use.".into()],
         ),
-        Next::FileAccess(i) => (
-            format!("Next: allow file access in {}", pname(i)),
-            vec!["Uploads need it. Enter opens a setup page there and copies the address of abu's details: paste it, then turn on Allow access to file URLs.".into()],
-        ),
     };
     if !head.is_empty() {
         out.push(Line::raw(""));
@@ -865,17 +858,14 @@ fn upload_lines(scan: &Scan, w: usize) -> Vec<Line<'static>> {
         out.push(Line::raw(""));
         out.extend(todo("A page that misleads an agent could get it to upload any of your files. Downloads is safer.", w));
     }
-    let named = |f: fn(&ProfileState) -> bool| -> Vec<String> {
-        scan.browsers.iter().flat_map(|b| b.profiles.iter().filter(|p| f(p)).map(move |p| format!("{} ({})", b.name(), p.profile.name))).collect()
-    };
-    let (off, store) = (named(ProfileState::file_switch_off), named(ProfileState::store_cant_read_files));
-    if now != Uploads::Off && !off.is_empty() {
+    let waiting: Vec<String> = scan
+        .browsers
+        .iter()
+        .flat_map(|b| b.profiles.iter().filter(|p| p.waits_for_extension_update()).map(move |p| format!("{} ({})", b.name(), p.profile.name)))
+        .collect();
+    if now != Uploads::Off && !waiting.is_empty() {
         out.push(Line::raw(""));
-        out.extend(todo(&format!("File access is off in {}: select it under Browsers to turn it on.", off.join(", ")), w));
-    }
-    if now != Uploads::Off && !store.is_empty() {
-        out.push(Line::raw(""));
-        out.extend(para(&format!("Uploads from disk don't work yet in the store copy ({}). The unpacked copy can.", store.join(", ")), 0, w, dim()));
+        out.extend(para(&format!("Uploads need a newer extension in {}: the browser updates it by itself.", waiting.join(", ")), 0, w, dim()));
     }
     out
 }
@@ -915,6 +905,7 @@ fn popup(f: &mut Frame, area: Rect, title: &str, text: &[String]) {
 mod tests {
     use super::*;
     use crate::identity::{self, Profile};
+    use crate::setup::ProfileState;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn profile(i: usize, name: &str, email: &str, ext: Ext, connected: bool) -> ProfileState {
@@ -923,6 +914,7 @@ mod tests {
             ext,
             connected,
             file_access: connected.then_some(true),
+            api: connected.then_some(setup::API),
             fit: setup::Fit::Fine,
             self_updating: false,
             twin: false,

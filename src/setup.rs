@@ -63,13 +63,6 @@ pub enum Ext {
     Store,
 }
 
-impl Ext {
-    /// The ID of this install's extension (the pinned one when there is none).
-    pub fn id(self) -> &'static str {
-        if self == Ext::Store { STORE_EXTENSION_ID } else { EXTENSION_ID }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileState {
     pub profile: Profile,
@@ -77,6 +70,8 @@ pub struct ProfileState {
     pub connected: bool,
     /// "Allow access to file URLs", known only while connected.
     pub file_access: Option<bool>,
+    /// The connected extension's API (`API` below), when it said.
+    pub api: Option<u32>,
     /// Connected, and what the extension and this abu make of each other's versions.
     pub fit: Fit,
     /// The extension updates itself (it came from the store), so reloading its files would not help.
@@ -87,18 +82,21 @@ pub struct ProfileState {
 }
 
 impl ProfileState {
-    /// Connected with "Allow access to file URLs" off, in a copy that has the switch. A copy the browser updates
-    /// (the store's, or one a policy installed) has none: the browser shows it only to unpacked extensions and to
-    /// ones with file-matching permissions, which the store would not approve just for that. What is connected
-    /// says which it is (`self_updating`); the browser's preferences may still list another entry.
-    pub fn file_switch_off(&self) -> bool {
-        self.connected && self.file_access == Some(false) && !self.self_updating
+    /// Whether an agent can attach files here: the extension takes a file's contents from abu (API 2 or later), or
+    /// the browser's own file access is on. `None` until connected, or when the extension said neither.
+    pub fn uploads_work(&self) -> Option<bool> {
+        if !self.connected || (self.file_access.is_none() && self.api.is_none()) {
+            return None;
+        }
+        Some(self.file_access == Some(true) || self.api.is_some_and(|a| a >= crate::uploads::BYTES_API))
     }
 
-    /// Connected to a copy the browser updates: uploads that read a file from disk can't work in it, and no
-    /// switch can change that.
-    pub fn store_cant_read_files(&self) -> bool {
-        self.connected && self.file_access == Some(false) && self.self_updating
+    /// Connected to a copy the browser updates (the store's, or a policy's) that can't take files yet. It has no
+    /// file access switch to turn on (the browser offers one only to unpacked extensions and to ones with
+    /// file-matching permissions, which the store won't approve for that), but its next update will take them.
+    /// What is connected says which kind it is: the browser's preferences may still list another entry.
+    pub fn waits_for_extension_update(&self) -> bool {
+        self.self_updating && self.uploads_work() == Some(false)
     }
 
     pub fn label(&self) -> &'static str {
@@ -161,7 +159,7 @@ pub struct Live {
 /// The contract between the extension and abu (docs/protocol.md, "Versions"). `API` rises when the messages between
 /// them change; `MIN_EXTENSION_API` is the oldest extension API this abu still works with. The extension has the
 /// same rules in extension/src/compat.ts.
-pub const API: u32 = 1;
+pub const API: u32 = 2;
 pub const MIN_EXTENSION_API: u32 = 0;
 
 /// What to do when the extension is from the store (it updates itself) and older than this abu needs.
@@ -407,7 +405,7 @@ pub fn inspect(
             let ext = ext_state(&dir, ext_dir);
             let fit = hit.map_or(Fit::Fine, Live::fit);
             let twin = both_on(&dir, ext_dir);
-            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), fit, self_updating: hit.is_some_and(Live::updates_itself), twin }
+            ProfileState { profile, ext, connected: hit.is_some(), file_access: hit.and_then(|l| l.file_access), api: hit.and_then(|l| l.api), fit, self_updating: hit.is_some_and(Live::updates_itself), twin }
         })
         .collect();
     BrowserState {
@@ -631,7 +629,6 @@ pub enum Guide {
     Load,
     TurnOn,
     Reload,
-    FileAccess,
 }
 
 impl Guide {
@@ -640,24 +637,22 @@ impl Guide {
             Guide::Load => "load",
             Guide::TurnOn => "turnon",
             Guide::Reload => "reload",
-            Guide::FileAccess => "files",
         }
     }
 
-    /// The address the user pastes for this step; `id` is the extension's, for its details page.
-    pub fn page(self, id: &str) -> String {
+    /// The address the user pastes for this step.
+    pub fn page(self) -> String {
         match self {
             Guide::Load => STORE_URL.into(),
-            Guide::FileAccess => format!("chrome://extensions/?id={id}"),
             Guide::TurnOn | Guide::Reload => "chrome://extensions".into(),
         }
     }
 }
 
 /// Writes the guide next to the extension folder; its file URL.
-fn write_guide(ext_dir: &Path, id: &str) -> io::Result<String> {
+fn write_guide(ext_dir: &Path) -> io::Result<String> {
     let dir = serde_json::to_string(&ext_dir.to_string_lossy()).unwrap().replace("</", "<\\/");
-    let html = GUIDE.replace("{{ID}}", id).replace("{{DIR}}", &dir).replace("{{STORE}}", STORE_URL);
+    let html = GUIDE.replace("{{DIR}}", &dir).replace("{{STORE}}", STORE_URL);
     let path = ext_dir.parent().ok_or_else(|| io::Error::other("the extension folder has no parent"))?.join("setup.html");
     write_atomic(&path, html.as_bytes())?;
     let enc: String = path
@@ -689,8 +684,6 @@ pub enum Next {
     TurnOn(usize),
     /// The profile runs an older build: click Reload.
     Reload(usize),
-    /// Connected, but "Allow access to file URLs" is off: uploads need it.
-    FileAccess(usize),
 }
 
 impl BrowserState {
@@ -734,9 +727,6 @@ impl BrowserState {
         if let Some(i) = find(&|p| p.fit == Fit::UpdateExtension && !p.self_updating) {
             return Next::Reload(i);
         }
-        if let Some(i) = find(&|p| p.file_switch_off()) {
-            return Next::FileAccess(i);
-        }
         if self.connected() == 0 {
             if let Some(i) = find(&|p| p.ext == Ext::Missing) {
                 return Next::Load(i);
@@ -748,18 +738,12 @@ impl BrowserState {
         Next::Done
     }
 
-    /// The address the user pastes for `step` in one profile: its details page is that profile's extension's.
-    pub fn guide_page(&self, profile: Option<usize>, step: Guide) -> String {
-        step.page(profile.and_then(|i| self.profiles.get(i)).map_or(EXTENSION_ID, |p| p.ext.id()))
-    }
-
     /// Opens the guide for `step` in one profile (`None`: the browser's default), with the address to paste
     /// on the clipboard. Starts the browser if it isn't running; a running one opens a window in that profile.
     /// True if the clipboard was set.
     pub fn open_guide(&self, profile: Option<usize>, step: Guide, ext_dir: &Path) -> Result<bool, String> {
         let cmd = self.command.as_ref().ok_or_else(|| format!("abu can't find the command that starts {}", self.name()))?;
-        let id = profile.and_then(|i| self.profiles.get(i)).map_or(EXTENSION_ID, |p| p.ext.id());
-        let url = write_guide(ext_dir, id).map_err(|e| format!("can't write the setup guide: {e}"))? + "#" + step.anchor();
+        let url = write_guide(ext_dir).map_err(|e| format!("can't write the setup guide: {e}"))? + "#" + step.anchor();
         let mut c = std::process::Command::new(cmd);
         if self.custom {
             c.arg(format!("--user-data-dir={}", self.user_data_dir.display()));
@@ -769,7 +753,7 @@ impl BrowserState {
         }
         c.arg(url);
         spawn_detached(&mut c).map_err(|e| format!("can't start {cmd}: {e}"))?;
-        Ok(copy(&self.guide_page(profile, step)))
+        Ok(copy(&step.page()))
     }
 }
 
@@ -894,18 +878,11 @@ impl BrowserState {
         if let Some((n, p)) = pick(&|p| p.fit == Fit::UpdateAbu) {
             add(Level::Action, format!("abu older than the extension in {}", which(n, p)), ABU_REMEDY.into());
         }
-        if let Some((n, p)) = pick(&|p| p.file_switch_off()) {
-            add(
-                Level::Action,
-                format!("Connected, but file access is off in {}", which(n, p)),
-                "Turn on Allow access to file URLs for Auren Browser Use in chrome://extensions, needed for uploads.".into(),
-            );
-        }
-        if let Some((n, p)) = pick(&|p| p.store_cant_read_files()) {
+        if let Some((n, p)) = pick(&|p| p.waits_for_extension_update()) {
             add(
                 Level::Info,
-                format!("Uploads from disk don't work in {} yet", which(n, p)),
-                "The store copy has no Allow access to file URLs switch. To upload now, remove it there and load the unpacked copy from abu's folder (abu setup).".into(),
+                format!("Uploads from disk need a newer extension in {}", which(n, p)),
+                "The store copy there is older than this abu, and the browser updates it by itself. To upload before that, remove it and load the unpacked copy from abu's folder (abu setup).".into(),
             );
         }
         out.sort_by_key(|p| p.level);
@@ -974,18 +951,14 @@ mod tests {
     fn guide_page_names_the_folder_safely() {
         let d = tmp("guide").join("my data</script>");
         std::fs::create_dir_all(&d).unwrap();
-        let url = write_guide(&d.join("extension"), EXTENSION_ID).unwrap();
+        let url = write_guide(&d.join("extension")).unwrap();
         assert!(url.starts_with("file:///") && url.ends_with("/my%20data%3C/script%3E/setup.html"), "{url}");
         let html = std::fs::read_to_string(d.join("setup.html")).unwrap();
-        assert!(!html.contains("{{") && html.contains(EXTENSION_ID));
+        assert!(!html.contains("{{"));
         assert!(html.contains(r#"my data<\/script>/extension""#), "the path stays inside its string");
         assert_eq!(html.matches("</script>").count(), 1);
-        // the details page of a store install is the store ID's
-        write_guide(&d.join("extension"), STORE_EXTENSION_ID).unwrap();
-        let html = std::fs::read_to_string(d.join("setup.html")).unwrap();
-        assert!(html.contains(&format!("chrome://extensions/?id={STORE_EXTENSION_ID}")) && !html.contains(EXTENSION_ID));
-        assert_eq!(Guide::FileAccess.page(STORE_EXTENSION_ID), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
-        assert_eq!(Guide::Load.page(STORE_EXTENSION_ID), STORE_URL);
+        assert_eq!(Guide::Load.page(), STORE_URL);
+        assert_eq!(Guide::Reload.page(), "chrome://extensions");
         assert!(html.contains(&format!("href=\"{STORE_URL}\"")) && STORE_URL.ends_with(STORE_EXTENSION_ID));
     }
 
@@ -1193,6 +1166,7 @@ mod tests {
             ext: Ext::On { ours: true },
             connected: true,
             file_access: Some(true),
+            api: Some(API),
             fit,
             self_updating,
             twin: false,
@@ -1315,8 +1289,6 @@ mod tests {
         // From the store its files sit in the browser's own folder, never in abu's: still ours to talk to.
         fs::write(d.join("Preferences"), store(json!({"path": "bmmgmgfkcpleokihmkckkpmfkipageam/0.1.1_0", "state": 1}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Store);
-        assert_eq!(Ext::Store.id(), STORE_EXTENSION_ID);
-        assert_eq!(Ext::On { ours: true }.id(), EXTENSION_ID);
         fs::write(d.join("Preferences"), store(json!({"path": "1.0_0", "state": 1, "disable_reasons": [1]}))).unwrap();
         assert_eq!(ext_state(&d, &ext), Ext::Disabled);
         // Both installed: an enabled one wins over a turned-off one, whichever it is...
@@ -1360,7 +1332,7 @@ mod tests {
         let texts: Vec<String> = b.problems(&ext).into_iter().map(|p| p.text).collect();
         assert!(texts[0].starts_with("Not registered: Brave can't start abu yet"));
         assert!(texts.contains(&"Extension not loaded in Work".to_string()));
-        assert!(texts.iter().any(|t| t.starts_with("Connected, but file access is off")));
+        assert!(!texts.iter().any(|t| t.contains("file access") || t.contains("Uploads")), "an unpacked copy needs nothing for uploads: {texts:?}");
         assert_eq!(b.status(&ext), Status::NeedsSetup);
         register(&b.manifest_path, &me, false).unwrap();
         let b = inspect(brave(), None, None, udd, &me, &ext, &live);
@@ -1380,13 +1352,13 @@ mod tests {
         )
         .unwrap();
         fs::write(udd.join("Default/Preferences"), settings_for(STORE_EXTENSION_ID, json!({"path": "1.0_0", "state": 1}))).unwrap();
-        let live = |install: &str| [Live {
+        let live = |install: &str, api: u32| [Live {
             browser: "brave".into(),
             user_data_dir: udd.to_string_lossy().into(),
             profile_dir: "Default".into(),
             file_access: Some(false),
             extension: Some("0.1.0 build aaaaaaaaaaaa".into()),
-            api: Some(API),
+            api: Some(api),
             min_host_api: Some(0),
             install: Some(install.into()),
         }];
@@ -1400,19 +1372,25 @@ mod tests {
         let texts: Vec<String> = b.problems(&ext).into_iter().map(|p| p.text).collect();
         assert!(texts.contains(&"Extension not loaded in Work".to_string()));
         assert!(!texts.iter().any(|t| t.contains("another folder") || t.contains("turned off") || t.contains("Personal")), "{texts:?}");
-        // connected through the store's extension: its build differs from this abu's and that is fine; file access is next, with its own ID
-        let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal"));
+        // connected through the store's extension: its build differs from this abu's and that is fine. It has no file
+        // access switch, and needs none: this abu sends the files' contents (API 2)
+        let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal", API));
         assert_eq!((b.profiles[0].connected, b.profiles[0].fit, b.profiles[0].self_updating), (true, Fit::Fine, true));
-        // the store copy has no file access switch, so that is no step for the user: it is only said, as information
-        assert_eq!(b.next(None), Next::Done);
+        assert_eq!((b.next(None), b.profiles[0].uploads_work()), (Next::Done, Some(true)));
+        assert!(!b.problems(&ext).iter().any(|p| p.text.contains("Uploads")));
+        // the store's first build (API 1) can't take them, and there is nothing to turn on: only said, as information
+        let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &live("normal", 1));
+        assert_eq!((b.next(None), b.profiles[0].uploads_work()), (Next::Done, Some(false)));
         let found = b.problems(&ext);
-        assert!(!found.iter().any(|p| p.level == Level::Action && p.text.contains("file access")), "{found:?}");
-        let said = found.iter().find(|p| p.text.starts_with("Uploads from disk don't work in Personal")).expect("said");
+        let said = found.iter().find(|p| p.text.starts_with("Uploads from disk need a newer extension in Personal")).expect("said");
         assert_eq!(said.level, Level::Info);
-        // the unpacked copy has the switch: asking for it is right there
-        assert_eq!(b.guide_page(Some(0), Guide::FileAccess), format!("chrome://extensions/?id={STORE_EXTENSION_ID}"));
-        assert_eq!(b.guide_page(Some(1), Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
-        assert_eq!(b.guide_page(None, Guide::FileAccess), format!("chrome://extensions/?id={EXTENSION_ID}"));
+        assert!(!found.iter().any(|p| p.level == Level::Action && p.text.contains("file")), "{found:?}");
+        // with the browser's file access on, that first build can upload by path
+        let mut on = live("normal", 1);
+        on[0].file_access = Some(true);
+        let b = inspect(brave(), None, None, udd.clone(), &me, &ext, &on);
+        assert_eq!(b.profiles[0].uploads_work(), Some(true));
+        assert!(!b.problems(&ext).iter().any(|p| p.text.contains("Uploads")));
     }
 
     #[test]

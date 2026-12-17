@@ -8,6 +8,7 @@ mod mcp;
 mod proto;
 mod setup;
 mod tui;
+mod uploads;
 
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;

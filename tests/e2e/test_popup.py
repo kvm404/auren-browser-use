@@ -115,9 +115,13 @@ class Popup(unittest.TestCase):
             self.assertIn("inbox triage", t)
             self.assertIn("Reload and stop agents", confirm, "with agents working, the first click only asks")
 
-            files = {**BASE, "file_access": False}
+            # an abu older than API 2 can't send a file's contents: without file access, uploads can't work
+            files = {**BASE, "file_access": False, "about": {**BASE["about"], "api": 1}}
             [t] = popup(b, {"fixture": files}, {"text": True}, *shots("files"))
-            self.assertIn("Uploads need file access", t)
+            self.assertIn("Uploads need a newer abu", t)
+            # a newer one does: no file access needed, so nothing to say
+            [t] = popup(b, {"fixture": {**files, "about": {**BASE["about"], "api": 2}}}, {"text": True})
+            self.assertNotIn("Uploads need", t)
 
             # From the store the extension updates itself: no Reload button, which would not help
             store = {**BASE, "install": "normal", "update": "extension"}
@@ -140,7 +144,7 @@ class Popup(unittest.TestCase):
         with Browser() as b:
             st = b.c.call("status")
             # --load-extension is an unpacked install: it must be the build abu ships (setup.rs, `fit`)
-            self.assertEqual((st["api"], st["min_host_api"], st["install"]), (1, 0, "development"))
+            self.assertEqual((st["api"], st["min_host_api"], st["install"]), (2, 0, "development"))
 
 
 if __name__ == "__main__":

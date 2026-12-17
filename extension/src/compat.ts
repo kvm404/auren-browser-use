@@ -3,7 +3,7 @@
  * messages between them change; `MIN_HOST_API` is the oldest abu API this extension still works with. Rust has the
  * same rules in setup.rs (`fit`).
  */
-export const API = 1;
+export const API = 2;
 export const MIN_HOST_API = 0;
 
 /** What abu says about itself in policy.set. A field an older abu doesn't send counts as 0. */

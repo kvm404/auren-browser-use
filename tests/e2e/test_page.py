@@ -1,6 +1,7 @@
 """M3: page model (snapshot, refs, diffs), actions and read-back checks, in one headless browser."""
 
 import base64
+import hashlib
 import json
 import queue
 import re
@@ -581,6 +582,61 @@ class Page(unittest.TestCase):
         self.fails("stale_ref", "files.set", tab=tab, chooser=ch["chooser"], paths=[str(Path(self.uploads, "report.txt"))])
         r = self.c.call("files.set", tab=tab, ref=attach, paths=[str(Path(self.uploads, "report.txt"))] * 2)
         self.assertIn('"Files: report.txt, report.txt"', r["observation"]["text"])
+
+    def test_files_without_the_browsers_file_access(self):
+        """What a store install does: the host sends the files' contents, the page builds them (via="bytes" forces
+        that here, where the test browser's file access is on)."""
+        up = Path(self.uploads)
+        png = bytes(i * 7 % 256 for i in range(700_000))            # three pieces
+        (up / "pic.png").write_bytes(png)
+        (up / "Notes.TXT").write_bytes(b"line one\nline two\n")
+        (up / "empty.csv").write_bytes(b"")
+        big = up / "big.bin"
+        with big.open("wb") as f:
+            f.truncate(33 * 1024 * 1024)
+        self.addCleanup(lambda: [(up / n).unlink(missing_ok=True) for n in ("pic.png", "Notes.TXT", "empty.csv", "big.bin")])
+        tab, s = self.open("upload.html")
+        many, one = ref(s["snapshot"], "button", "Files"), ref(s["snapshot"], "button", "One file")
+        said = lambda: self.c.call("page.eval", tab=tab, expression="document.getElementById('out').textContent")["value"]
+
+        r = self.c.call("files.set", tab=tab, ref=many, via="bytes", paths=[str(up / "pic.png"), str(up / "Notes.TXT"), str(up / "empty.csv")])
+        self.assertEqual(r["files"], ["pic.png", "Notes.TXT", "empty.csv"])
+        events, _, files = said().partition(" => ")
+        self.assertEqual(events, "input:many* change:many*")      # both bubble, input first, as for a real pick; made by a script
+        got = [f.split("|") for f in files.split(" ; ")]
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        self.assertEqual([(g[0], g[1], g[2], g[4]) for g in got],
+                         [("pic.png", "image/png", str(len(png)), sha(png)),
+                          ("Notes.TXT", "text/plain", "18", sha(b"line one\nline two\n")),
+                          ("empty.csv", "text/csv", "0", sha(b""))])
+        self.assertAlmostEqual(int(got[0][3]) / 1000, (up / "pic.png").stat().st_mtime, delta=2)
+
+        # an input that takes one file, a folder outside upload_dirs, and files over the limit: refused, nothing changed
+        e = self.fails("bad_request", "files.set", tab=tab, ref=one, via="bytes", paths=[str(up / "pic.png"), str(up / "Notes.TXT")])
+        self.assertEqual(e.applied, "no")
+        e = self.fails("upload_denied", "files.set", tab=tab, ref=many, via="bytes", paths=[str(up / "big.bin")])
+        self.assertEqual(e.applied, "no")
+        self.assertIn("more than an upload can carry", str(e))
+        self.assertTrue(said().startswith("input:many* change:many* =>"), "the refused uploads changed nothing")
+
+        # the same big file goes by path when the browser's file access is on: no limit there, and the browser's own events
+        r = self.c.call("files.set", tab=tab, ref=many, paths=[str(up / "big.bin")])
+        self.assertEqual(r["files"], ["big.bin"])
+        self.assertTrue(said().startswith("input:many change:many =>"), said()[:80])
+
+        # a file chooser opened by a page is answered the same way
+        tab2, s2 = self.open("click.html")
+        attach = ref(s2["snapshot"], "button", "Attachment")
+        self.c.call("input.click", tab=tab2, ref=attach)
+        ch = self.event("filechooser.opened", tab2)
+        r = self.c.call("files.set", tab=tab2, chooser=ch["chooser"], via="bytes", paths=[str(up / "Notes.TXT")])
+        self.assertIn('"Files: Notes.TXT"', r["observation"]["text"])
+
+        # an input in a frame of the same site gets its files too, and the frame's page sees them
+        tab3, s3 = self.open("upload-frames.html")
+        inner = ref(s3["snapshot"], "button", "One file")
+        r = self.c.call("files.set", tab=tab3, ref=inner, via="bytes", paths=[str(up / "Notes.TXT")])
+        self.assertIn("change:one* => Notes.TXT|text/plain|", r["observation"]["text"])
 
     # --- screenshots, frames, eval, policy ---
 
