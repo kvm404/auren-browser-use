@@ -4,7 +4,7 @@
 
 use crate::agents::{self, Agent, State};
 use crate::config::Uploads;
-use crate::setup::{self, BrowserState, Ext, Guide, Level, Manifest, Next, RegisterError, Scan};
+use crate::setup::{self, BrowserState, Ext, Guide, Level, Manifest, Next, ProfileState, RegisterError, Scan};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     DefaultTerminal, Frame,
@@ -865,14 +865,17 @@ fn upload_lines(scan: &Scan, w: usize) -> Vec<Line<'static>> {
         out.push(Line::raw(""));
         out.extend(todo("A page that misleads an agent could get it to upload any of your files. Downloads is safer.", w));
     }
-    let off: Vec<String> = scan
-        .browsers
-        .iter()
-        .flat_map(|b| b.profiles.iter().filter(|p| p.connected && p.file_access == Some(false)).map(move |p| format!("{} ({})", b.name(), p.profile.name)))
-        .collect();
+    let named = |f: fn(&ProfileState) -> bool| -> Vec<String> {
+        scan.browsers.iter().flat_map(|b| b.profiles.iter().filter(|p| f(p)).map(move |p| format!("{} ({})", b.name(), p.profile.name))).collect()
+    };
+    let (off, store) = (named(ProfileState::file_switch_off), named(ProfileState::store_cant_read_files));
     if now != Uploads::Off && !off.is_empty() {
         out.push(Line::raw(""));
         out.extend(todo(&format!("File access is off in {}: select it under Browsers to turn it on.", off.join(", ")), w));
+    }
+    if now != Uploads::Off && !store.is_empty() {
+        out.push(Line::raw(""));
+        out.extend(para(&format!("Uploads from disk don't work yet in the store copy ({}). The unpacked copy can.", store.join(", ")), 0, w, dim()));
     }
     out
 }
@@ -912,7 +915,6 @@ fn popup(f: &mut Frame, area: Rect, title: &str, text: &[String]) {
 mod tests {
     use super::*;
     use crate::identity::{self, Profile};
-    use crate::setup::ProfileState;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn profile(i: usize, name: &str, email: &str, ext: Ext, connected: bool) -> ProfileState {
