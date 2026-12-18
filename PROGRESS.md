@@ -409,21 +409,27 @@ absent without `activeTab`, present and working with it.
 
 The store rejected a 0.1.2 build for `activeTab` ("Use of Permissions": requested, not used), so the permission is
 gone, and so is any other permission whose only purpose would be the switch (an optional or required `file:///*`
-host permission counts the same way; checked in Chromium's source). 0.1.2 therefore ships as abu only: setup and
-doctor stop asking for a switch that a store install doesn't have, and say that uploads from disk need the unpacked
-copy for now. Uploads without the switch followed as 0.1.3.
+host permission counts the same way; checked in Chromium's source). Setup and doctor stop asking for a switch that
+a store install doesn't have. The rejected 0.1.2 was never released: its fixes ship in 0.1.3 together with uploads
+without the switch.
 
 ### Uploads without the switch (0.1.3, API 2)
 The host opens the file and the extension asks for its contents in 256 KiB pieces over its own native connection,
 then builds the `File`s in the page (docs/protocol.md, "Uploads"), so a store install uploads with no switch and no
-permission the store would refuse. Decisions: the host opens a file before it checks it (no race with a swap of
-the path); a stage is dropped when the extension answers, the client leaves, or 60 s pass (8 at once); the size
+permission the store would refuse. Decisions: the host checks the folder, then opens the file and checks what it
+opened (its real path through /proc/self/fd, its device and inode, that it is a regular file), so a swap of the
+path or of a folder link is caught; a stage is dropped when the extension answers, the client leaves, or 60 s pass (8 at once); the size
 cap is 16 files and 32 MiB, because the pieces are measured at 8 to 10 MB/s through the real extension (1 MiB in
 0.4 s, 32 MiB in 3.3 s, hashes equal); the events the page sees are script-made (`isTrusted` false); with the switch on the
 extension still uses the browser's own way, whose events are trusted. Checked: unit and host tests, the e2e suite, a packed
 install without file access in headless Chromium (3 MB, empty and text files, hashes equal), and the version
 pairings: old abu with the new extension says "update abu"; the new abu with the old store extension behaves as
-before. Not done: files in out-of-process frames beyond the one the page's input is in, directory pickers.
+before. A Codex review of this change led to: the folder check before the open, the real-path check, a limit of 256
+paths per request, a re-check of the chooser and the input right before the files go in, the idle deadline enforced
+on lookup, the plan made only by the host (a client's `upload` is dropped, and the extension needs host API 2), and
+ctime in the change check. Left open: 8 stages at once can turn away a small path-mode upload; a JavaScript dialog
+can delay clearing the bytes held in the page; a read in flight when the client leaves can still land the last
+piece; the automatic fallback (switch off, `via` omitted) is checked by hand only. Not done: files in out-of-process frames beyond the one the page's input is in, directory pickers.
 
 ## Next step
 

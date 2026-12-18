@@ -51,8 +51,9 @@ last, so bump it for every release even when the extension's code did not change
 - **Host first.** When a change needs both sides (uploads, API 2), release abu first and submit the extension
   after: a new abu works with the old store copy (it only can't upload yet, and says so), while a new extension
   with an old abu refuses ("update abu"). That also lets the reviewer run it against the real release.
-- **A release without a store submission.** 0.1.2 changed only abu (and the unpacked extension's manifest); the store
-  keeps 0.1.1, which works with it (a store install needs only a matching API).
+- **A release without a store submission.** When only abu changed, the store keeps its copy, which works with the new
+  abu as long as the API matches (0.1.1 with 0.1.2's abu). 0.1.2 itself was never tagged: the store rejected it, and
+  its fixes are in 0.1.3.
 - **Deferred publishing.** When the extension must not reach people before something else is ready, submit the
   store zip with *Defer publishing* and press Publish when it is.
 - **Chrome Web Store.** Upload `auren-browser-use-extension-vX.Y.Z.zip` in the developer dashboard
